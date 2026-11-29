@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Frix — Café &amp; Bakery Shelf Rescue</title>
+    <link rel="stylesheet" href="/style.css" />
+  </head>
+  <body>
+    <header class="app-header">
+      <div class="header-inner">
+        <div class="brand">
+          <span class="brand-badge">Frix</span>
+          <p class="brand-tagline">Scan shelves. Rescue ingredients. Craft daily specials.</p>
+        </div>
+
+        <nav class="tabs" aria-label="Main sections">
+          <button id="tab-scan" class="tab-btn active" type="button" data-tab="scan">
+            1. Shelf Scan
+          </button>
+          <button id="tab-use-first" class="tab-btn" type="button" data-tab="use-first">
+            2. Use First
+          </button>
+        </nav>
+      </div>
+    </header>
+
+    <main class="container">
+      <!-- Setup & Smoke Test Bar (Phase 0: Test 0.1 & Test 0.2) -->
+      <section id="setup-status" class="status-banner info" aria-live="polite">
+        Checking Firebase &amp; App Check setup...
+      </section>
+
+      <!-- Tab 1: Shelf Scan (Feature 1) -->
+      <section id="panel-scan" class="tab-panel active">
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2>Snap or Upload a Shelf Photo</h2>
+              <p class="muted">
+                Take a photo of your fridge, dairy shelf, or pastry rack. Gemini reads items,
+                quantities, and expiry dates into an editable table before saving.
+              </p>
+            </div>
+          </div>
+
+          <div class="upload-controls">
+            <label class="file-label" for="photo-input">
+              <span>Choose / Snap Shelf Photo</span>
+              <input id="photo-input" type="file" accept="image/*" />
+            </label>
+
+            <button id="scan-btn" class="btn primary" type="button" disabled>
+              Scan Shelf with Gemini
+            </button>
+
+            <button id="manual-start-btn" class="btn ghost" type="button">
+              + Enter Manually
+            </button>
+          </div>
+
+          <div id="preview-wrap" class="preview-wrap" hidden>
+            <img id="photo-preview" alt="Selected shelf preview" />
+            <div id="resize-stats" class="resize-pill"></div>
+          </div>
+        </div>
+
+        <!-- Contextual scan warnings / save confirmations -->
+        <div id="scan-feedback" class="status-banner" hidden aria-live="polite"></div>
+
+        <!-- Editable Review Table -->
+        <div id="review-card" class="card" hidden>
+          <div class="card-header split">
+            <div>
+              <h2>Review &amp; Edit Scanned Items</h2>
+              <p class="muted">
+                Fix any blurry labels or fill in missing dates (highlighted in amber) before saving to
+                Firestore.
+              </p>
+            </div>
+            <span id="draft-count" class="count-pill">0 rows</span>
+          </div>
+
+          <div class="table-scroll">
+            <table class="inventory-table">
+              <thead>
+                <tr>
+                  <th style="min-width: 180px">Item Name *</th>
+                  <th style="width: 95px">Qty *</th>
+                  <th style="width: 120px">Unit</th>
+                  <th style="min-width: 175px">Expiry Date *</th>
+                  <th style="min-width: 160px">Notes</th>
+                  <th style="width: 52px" aria-label="Remove row"></th>
+                </tr>
+              </thead>
+              <tbody id="scan-tbody"></tbody>
+            </table>
+          </div>
+
+          <div class="table-actions">
+            <div class="left-actions">
+              <button id="add-row-btn" class="btn secondary" type="button">+ Add Row</button>
+              <button id="clear-rows-btn" class="btn ghost" type="button">Clear Draft</button>
+            </div>
+            <button id="save-fridge-btn" class="btn primary" type="button">
+              Save to Fridge
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Tab 2: Use First (Feature 2 arrives in Phase 2) -->
+      <section id="panel-use-first" class="tab-panel" hidden>
+        <div class="card">
+          <h2>Use-First Plan</h2>
+          <p class="muted">
+            Phase 2 is next: once we confirm Feature 1 saves your scanned items into Firestore, we will
+            sort them into Red (≤ 2 days), Amber (3–5 days), and Green (6+ days) and generate 3 Gemini
+            daily specials here!
+          </p>
+        </div>
+      </section>
+    </main>
+
+    <script type="module" src="/src/app.js"></script>
+  </body>
+</html>
