@@ -67,17 +67,14 @@ const specialsSchema = Schema.object({
           }),
           rescuedIngredients: Schema.array({
             items: Schema.string(),
-            description: "Exact urgent inventory items (and amounts) used in this special.",
+            description: "Names of the urgent inventory items rescued in this special.",
           }),
-          pantryStaples: Schema.array({
+          steps: Schema.array({
             items: Schema.string(),
-            description: "Basic cafe/bakery staples assumed on hand (e.g. espresso, flour, honey, butter).",
-          }),
-          prepSummary: Schema.string({
-            description: "Concise 2-3 sentence prep guide for baristas or bakers.",
+            description: "Exactly 3 short, practical prep steps for baristas or bakers.",
           }),
           menuPitch: Schema.string({
-            description: "Short appetizing 1-sentence description for customers.",
+            description: "Short appetizing 1-sentence chalkboard description for customers.",
           }),
         },
       }),
@@ -351,10 +348,10 @@ export async function generateDailySpecials(usableRedItems = [], amberItems = []
     secondaryBlock,
     "",
     "Rules:",
-    "1. Return EXACTLY 3 daily specials (aim for variety across drinks, pastries/toast, or light cafe plates depending on the ingredients).",
+    "1. Return EXACTLY 3 daily specials (aim for variety across specialty drinks, pastries/toast, or light cafe plates depending on the ingredients).",
     "2. Every special MUST feature at least one item from the primary list above in `rescuedIngredients`.",
-    "3. You may assume standard cafe/bakery pantry staples (espresso, tea, flour, sugar, eggs, butter, salt, cocoa, cinnamon, ice) in `pantryStaples`, but do NOT invent perishable specialty ingredients we don't have.",
-    "4. Keep prep practical for a small cafe kitchen.",
+    "3. Provide 3 short, practical `steps` per special. You may assume standard cafe/bakery staples (espresso, tea, flour, sugar, eggs, butter, salt, cocoa, cinnamon, honey, ice), without inventing perishable specialty ingredients we don't have.",
+    "4. Keep `menuPitch` warm, brief, and enticing for a cafe chalkboard.",
   ].join("\n");
 
   const { result, modelUsed } = await generateWithRetryAndFallback({

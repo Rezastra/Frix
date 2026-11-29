@@ -1,71 +1,78 @@
 import { isConfigured, verifyAppCheckHandshake } from "./firebase.js";
 import {
-  pingGemini,
   prepareImageForScan,
   scanShelfImage,
   generateDailySpecials,
   getLocalTodayIso,
 } from "./ai.js";
 import {
-  pingFirestore,
   saveInventoryItems,
   subscribeToInventory,
   removeInventoryItem,
   categorizeInventory,
 } from "./db.js";
 
-// --- DOM Elements: Header & Tabs ---
-const statusEl = document.getElementById("setup-status");
-const tabButtons = document.querySelectorAll(".tab-btn");
-const useFirstTabBtn = document.getElementById("tab-use-first");
-const panels = {
-  scan: document.getElementById("panel-scan"),
-  "use-first": document.getElementById("panel-use-first"),
+// --- Inline SVG Snippets ---
+const ICONS = {
+  trash: `<svg class="icon-md" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/><line x1="10" x2="10" y1="11" y2="17"/><line x1="14" x2="14" y1="11" y2="17"/></svg>`,
+  calendarClock: `<svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 7.5V6a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h3.5"/><path d="M16 2v4"/><path d="M8 2v4"/><path d="M3 10h5"/><path d="M17.5 17.5 16 16.3V14"/><circle cx="16" cy="16" r="6"/></svg>`,
+  check: `<svg class="icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>`,
 };
 
-// --- DOM Elements: Tab 1 (Shelf Scan) ---
-const photoInput = document.getElementById("photo-input");
-const scanBtn = document.getElementById("scan-btn");
-const manualStartBtn = document.getElementById("manual-start-btn");
-const previewWrap = document.getElementById("preview-wrap");
-const photoPreview = document.getElementById("photo-preview");
-const resizeStats = document.getElementById("resize-stats");
+// --- DOM Elements ---
+const setupAlertEl = document.getElementById("setup-alert");
+const navButtons = document.querySelectorAll("[data-nav-tab]");
+const useTabLabels = document.querySelectorAll(".use-tab-label");
+const viewScan = document.getElementById("view-scan");
+const viewUse = document.getElementById("view-use");
 
-const feedbackEl = document.getElementById("scan-feedback");
-const reviewCard = document.getElementById("review-card");
-const draftCountEl = document.getElementById("draft-count");
-const scanTbody = document.getElementById("scan-tbody");
-const addRowBtn = document.getElementById("add-row-btn");
-const clearRowsBtn = document.getElementById("clear-rows-btn");
-const saveFridgeBtn = document.getElementById("save-fridge-btn");
+const fileInput = document.getElementById("shelf-file-input");
+const btnUploadShelf = document.getElementById("btn-upload-shelf");
+const uploadBtnLabel = document.getElementById("upload-btn-label");
+const viewfinderImg = document.getElementById("viewfinder-img");
+const viewfinderPlaceholder = document.getElementById("viewfinder-placeholder");
+const scanOverlay = document.getElementById("scan-overlay");
+const scanErrorBox = document.getElementById("scan-error-box");
+const scanErrorText = document.getElementById("scan-error-text");
+const btnRetryScan = document.getElementById("btn-retry-scan");
 
-// --- DOM Elements: Tab 2 (Use First) ---
-const specialsHintEl = document.getElementById("specials-hint");
-const generateSpecialsBtn = document.getElementById("generate-specials-btn");
-const specialsFeedbackEl = document.getElementById("specials-feedback");
-const specialsGridEl = document.getElementById("specials-grid");
+const foundSection = document.getElementById("found-section");
+const foundList = document.getElementById("found-list");
+const btnAddRow = document.getElementById("btn-add-row");
+const btnSaveFridge = document.getElementById("btn-save-fridge");
 
-const countRedEl = document.getElementById("count-red");
-const countAmberEl = document.getElementById("count-amber");
-const countGreenEl = document.getElementById("count-green");
-const listRedEl = document.getElementById("list-red");
-const listAmberEl = document.getElementById("list-amber");
-const listGreenEl = document.getElementById("list-green");
+const fridgeLoadingEl = document.getElementById("fridge-loading");
+const emptyFridgeCard = document.getElementById("empty-fridge-card");
+const btnEmptyGoScan = document.getElementById("btn-empty-go-scan");
+const useContent = document.getElementById("use-content");
+const urgencySectionsRoot = document.getElementById("urgency-sections-root");
+
+const btnSuggestSpecials = document.getElementById("btn-suggest-specials");
+const specialsBtnLabel = document.getElementById("specials-btn-label");
+const specialsErrorBox = document.getElementById("specials-error-box");
+const specialsErrorText = document.getElementById("specials-error-text");
+const specialsSkeletons = document.getElementById("specials-skeletons");
+const specialsBoard = document.getElementById("specials-board");
+
+const toastContainer = document.getElementById("toast-container");
 
 // --- State ---
-let preparedScanImage = null;
-let isScanning = false;
-let isSaving = false;
-let isGeneratingSpecials = false;
-let categorizedState = categorizeInventory([]);
+let rowSeq = 0;
+const nextRowKey = () => `r-${++rowSeq}`;
+
+const state = {
+  activeTab: "scan", // "scan" | "use"
+  preparedImage: null, // { inlineDataPart, previewUrl, stats }
+  isScanning: false,
+  isSaving: false,
+  draftRows: null, // Array<{ key, name, quantity, unit, expiryDate, unreadable, invalid }> | null
+  hasLoadedFridge: false,
+  categorized: categorizeInventory([]),
+  isLoadingSpecials: false,
+  specials: [],
+};
 
 // --- Helpers ---
-function formatBytes(bytes) {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
-}
-
 function addDaysToTodayIso(daysToAdd) {
   const d = new Date();
   d.setDate(d.getDate() + daysToAdd);
@@ -75,620 +82,653 @@ function addDaysToTodayIso(daysToAdd) {
   return `${year}-${month}-${day}`;
 }
 
-function showBanner(el, kind, message) {
-  el.hidden = false;
-  el.className = `status-banner ${kind}`;
-  el.textContent = message;
+function pillText(days) {
+  if (days === null) return "Check date";
+  if (days === 0) return "Today";
+  return `${days} day${days === 1 ? "" : "s"} left`;
 }
 
-function hideBanner(el) {
-  el.hidden = true;
-  el.textContent = "";
+function showToast(message, isError = false) {
+  const toast = document.createElement("div");
+  toast.className = `toast${isError ? " is-error" : ""}`;
+  toast.textContent = message;
+  toastContainer.appendChild(toast);
+  setTimeout(() => {
+    toast.remove();
+  }, 3000);
 }
 
-function updateDraftCount() {
-  const count = scanTbody.querySelectorAll("tr").length;
-  draftCountEl.textContent = `${count} ${count === 1 ? "item" : "items"}`;
-  reviewCard.hidden = count === 0;
+function showScanError(message, canRetry = false) {
+  scanErrorText.textContent = message;
+  btnRetryScan.hidden = !canRetry;
+  scanErrorBox.hidden = false;
 }
 
-function switchTab(target) {
-  tabButtons.forEach((b) => b.classList.toggle("active", b.dataset.tab === target));
-  Object.entries(panels).forEach(([key, panel]) => {
-    const isActive = key === target;
-    panel.classList.toggle("active", isActive);
-    panel.hidden = !isActive;
-  });
+function hideScanError() {
+  scanErrorBox.hidden = true;
+  scanErrorText.textContent = "";
+  btnRetryScan.hidden = true;
 }
 
-tabButtons.forEach((btn) => {
-  btn.addEventListener("click", () => switchTab(btn.dataset.tab));
-});
-
-// --- Phase 0: Test 0.1 + Test 0.2 Smoke Check ---
-async function initSetupBanner() {
+// --- Quiet App Check Verification (only surfaces banner if something is misconfigured) ---
+async function checkSetupQuietly() {
   const check = await verifyAppCheckHandshake();
-
-  if (!check.ok && check.reason === "missing-env") {
-    statusEl.className = "status-banner warn";
-    statusEl.innerHTML = `
-      <strong>Fill in <code>.env</code>:</strong>
-      Missing <code>${check.missingEnvKeys.join("</code>, <code>")}</code>.
-    `;
+  if (check.ok) {
+    setupAlertEl.hidden = true;
     return;
   }
-
-  if (!check.ok) {
-    statusEl.className = "status-banner warn";
-    statusEl.innerHTML = `
-      <strong>Register Debug Token (Test 0.1):</strong>
-      Open <code>F12 → Console</code>, copy the <code>Firebase App Check debug token</code> UUID,
-      register it in <strong>Firebase Console → App Check → Manage debug tokens</strong>,
-      paste into <code>.env</code>, and refresh.
-    `;
-    return;
+  setupAlertEl.hidden = false;
+  if (check.reason === "missing-env") {
+    setupAlertEl.innerHTML = `<p>Missing <code>.env</code> keys: <code>${check.missingEnvKeys.join(
+      "</code>, <code>"
+    )}</code>.</p>`;
+  } else {
+    setupAlertEl.innerHTML = `<p>App Check debug token not yet registered. Open <code>F12 → Console</code>, copy the printed UUID into <strong>Firebase Console → App Check → Manage debug tokens</strong>, and save it in <code>.env</code>.</p>`;
   }
+}
 
-  statusEl.className = "status-banner ok row-between";
-  statusEl.innerHTML = "";
+// --- Tab Navigation ---
+function switchTab(tabId) {
+  state.activeTab = tabId;
+  const isScan = tabId === "scan";
+  viewScan.hidden = !isScan;
+  viewUse.hidden = isScan;
 
-  const textSpan = document.createElement("span");
-  textSpan.innerHTML =
-    "<strong>App Check Verified (Test 0.1)</strong> — Firestore &amp; Gemini connected.";
-
-  const smokeBtn = document.createElement("button");
-  smokeBtn.type = "button";
-  smokeBtn.className = "btn secondary small";
-  smokeBtn.textContent = "Run Smoke Test (Test 0.2)";
-
-  smokeBtn.addEventListener("click", async () => {
-    smokeBtn.disabled = true;
-    smokeBtn.textContent = "Pinging Firestore & Gemini...";
-    try {
-      const [fsRes, aiRes] = await Promise.all([pingFirestore(), pingGemini()]);
-      statusEl.className = "status-banner ok row-between";
-      textSpan.innerHTML = `<strong>Test 0.2 Passed!</strong> Firestore <code>inventory</code> (${fsRes.count} saved) &amp; Gemini (<code>${aiRes.model}</code> → "${aiRes.reply}" in ${aiRes.elapsedMs}ms) are both live.`;
-      smokeBtn.textContent = "Re-run Test 0.2";
-    } catch (err) {
-      console.error("[Frix Smoke Test 0.2 Failed]", err);
-      statusEl.className = "status-banner error row-between";
-      textSpan.textContent = `Test 0.2 Error: ${err?.message || String(err)}`;
-      smokeBtn.textContent = "Retry Test 0.2";
-    } finally {
-      smokeBtn.disabled = false;
+  navButtons.forEach((btn) => {
+    const active = btn.dataset.navTab === tabId;
+    btn.classList.toggle("is-active", active);
+    if (active) {
+      btn.setAttribute("aria-current", "page");
+    } else {
+      btn.removeAttribute("aria-current");
     }
   });
-
-  statusEl.append(textSpan, smokeBtn);
 }
 
-// --- Feature 1: Editable Table Row Builder ---
-function appendEditableRow(item = {}) {
-  const tr = document.createElement("tr");
-
-  const tdName = document.createElement("td");
-  const nameInput = document.createElement("input");
-  nameInput.type = "text";
-  nameInput.className = "table-input row-name";
-  nameInput.placeholder = "e.g. Barista Oat Milk";
-  nameInput.value = item.name ?? "";
-  nameInput.addEventListener("input", () => nameInput.classList.remove("invalid"));
-  tdName.appendChild(nameInput);
-
-  const tdQty = document.createElement("td");
-  const qtyInput = document.createElement("input");
-  qtyInput.type = "number";
-  qtyInput.min = "0.1";
-  qtyInput.step = "any";
-  qtyInput.className = "table-input row-qty";
-  qtyInput.value = item.quantity != null && Number(item.quantity) > 0 ? item.quantity : 1;
-  qtyInput.addEventListener("input", () => qtyInput.classList.remove("invalid"));
-  tdQty.appendChild(qtyInput);
-
-  const tdUnit = document.createElement("td");
-  const unitInput = document.createElement("input");
-  unitInput.type = "text";
-  unitInput.className = "table-input row-unit";
-  unitInput.placeholder = "pcs, cartons, L";
-  unitInput.value = item.unit ?? "pcs";
-  tdUnit.appendChild(unitInput);
-
-  const tdDate = document.createElement("td");
-  const dateInput = document.createElement("input");
-  dateInput.type = "date";
-  dateInput.className = "table-input row-expiry";
-  const hasValidIsoDate =
-    typeof item.expiryDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(item.expiryDate);
-  dateInput.value = hasValidIsoDate ? item.expiryDate : "";
-
-  const helperWrap = document.createElement("div");
-  helperWrap.className = "date-helpers";
-
-  const missingTag = document.createElement("span");
-  missingTag.className = "missing-date-tag";
-  missingTag.textContent = "Needs date:";
-  missingTag.hidden = hasValidIsoDate;
-
-  if (!hasValidIsoDate) {
-    dateInput.classList.add("needs-attention");
-  }
-
-  const syncDateHighlight = () => {
-    const filled = Boolean(dateInput.value);
-    dateInput.classList.remove("invalid");
-    dateInput.classList.toggle("needs-attention", !filled);
-    missingTag.hidden = filled;
-  };
-  dateInput.addEventListener("input", syncDateHighlight);
-
-  helperWrap.appendChild(missingTag);
-  [
-    { label: "Today", days: 0 },
-    { label: "+2d", days: 2 },
-    { label: "+5d", days: 5 },
-  ].forEach(({ label, days }) => {
-    const chip = document.createElement("button");
-    chip.type = "button";
-    chip.className = "chip-btn";
-    chip.textContent = label;
-    chip.title = `Set expiry to ${addDaysToTodayIso(days)}`;
-    chip.addEventListener("click", () => {
-      dateInput.value = addDaysToTodayIso(days);
-      syncDateHighlight();
-    });
-    helperWrap.appendChild(chip);
-  });
-
-  tdDate.append(dateInput, helperWrap);
-
-  const tdNotes = document.createElement("td");
-  const notesInput = document.createElement("input");
-  notesInput.type = "text";
-  notesInput.className = "table-input row-notes";
-  notesInput.placeholder = "Optional note";
-  notesInput.value = item.notes ?? "";
-  tdNotes.appendChild(notesInput);
-
-  const tdRemove = document.createElement("td");
-  const removeBtn = document.createElement("button");
-  removeBtn.type = "button";
-  removeBtn.className = "remove-row-btn";
-  removeBtn.title = "Remove row";
-  removeBtn.setAttribute("aria-label", "Remove row");
-  removeBtn.textContent = "✕";
-  removeBtn.addEventListener("click", () => {
-    tr.remove();
-    updateDraftCount();
-  });
-  tdRemove.appendChild(removeBtn);
-
-  tr.append(tdName, tdQty, tdUnit, tdDate, tdNotes, tdRemove);
-  scanTbody.appendChild(tr);
-  updateDraftCount();
-}
-
-// --- Photo Upload & Client-Side Resize ---
-photoInput.addEventListener("change", async () => {
-  hideBanner(feedbackEl);
-  const file = photoInput.files?.[0];
-  if (!file) {
-    preparedScanImage = null;
-    previewWrap.hidden = true;
-    scanBtn.disabled = true;
-    return;
-  }
-
-  scanBtn.disabled = true;
-  try {
-    const prepared = await prepareImageForScan(file);
-    preparedScanImage = prepared;
-    photoPreview.src = prepared.previewUrl;
-    resizeStats.textContent = `Prepared JPEG: ${formatBytes(prepared.stats.originalBytes)} → ${formatBytes(
-      prepared.stats.resizedBytes
-    )} (${prepared.stats.width}×${prepared.stats.height}px)`;
-    previewWrap.hidden = false;
-    scanBtn.disabled = false;
-  } catch (err) {
-    preparedScanImage = null;
-    previewWrap.hidden = true;
-    showBanner(feedbackEl, "error", err?.message || "Could not prepare that image.");
-  }
+navButtons.forEach((btn) => {
+  btn.addEventListener("click", () => switchTab(btn.dataset.navTab));
 });
 
-// --- Gemini Shelf Scan ---
-scanBtn.addEventListener("click", async () => {
-  if (!preparedScanImage || isScanning) return;
+btnEmptyGoScan.addEventListener("click", () => switchTab("scan"));
 
-  isScanning = true;
-  scanBtn.disabled = true;
-  const originalLabel = scanBtn.textContent;
-  scanBtn.textContent = "Scanning Shelf with Gemini...";
-  hideBanner(feedbackEl);
+// ==========================================================================
+// Feature 1: Shelf Scan (Viewfinder -> Gemini AI Logic -> Editable Cards -> Firestore)
+// ==========================================================================
+
+function syncViewfinderUI() {
+  const hasPhoto = Boolean(state.preparedImage?.previewUrl);
+  viewfinderImg.hidden = !hasPhoto;
+  viewfinderPlaceholder.hidden = hasPhoto;
+  if (hasPhoto) {
+    viewfinderImg.src = state.preparedImage.previewUrl;
+  }
+  uploadBtnLabel.textContent = hasPhoto ? "Snap another shelf" : "Snap or upload shelf";
+  scanOverlay.hidden = !state.isScanning;
+  btnUploadShelf.disabled = state.isScanning || state.isSaving;
+}
+
+async function runGeminiShelfScan() {
+  if (!state.preparedImage || state.isScanning) return;
+
+  hideScanError();
+  state.isScanning = true;
+  state.draftRows = null;
+  renderFoundRows();
+  syncViewfinderUI();
 
   try {
-    const data = await scanShelfImage(preparedScanImage.inlineDataPart);
-    const extracted = Array.isArray(data?.items) ? data.items : [];
+    const data = await scanShelfImage(state.preparedImage.inlineDataPart);
+    const items = Array.isArray(data?.items) ? data.items : [];
 
-    if (data?.isReadablePhoto === false || extracted.length === 0) {
-      const reason =
+    if (data?.isReadablePhoto === false || items.length === 0) {
+      showScanError(
         data?.warningMessage ||
-        "Couldn't clearly spot shelf items in that photo. Try a closer, well-lit shot, or add rows manually below.";
-      showBanner(feedbackEl, "warn", reason);
-      if (scanTbody.querySelectorAll("tr").length === 0) {
-        appendEditableRow({ expiryDate: getLocalTodayIso() });
-      }
+          "We couldn't spot any food in that photo. Try a closer, brighter shot — or add rows manually below.",
+        true
+      );
+      state.draftRows = [
+        {
+          key: nextRowKey(),
+          name: "",
+          quantity: "1",
+          unit: "pcs",
+          expiryDate: getLocalTodayIso(),
+          unreadable: false,
+          invalid: false,
+        },
+      ];
       return;
     }
 
-    scanTbody.innerHTML = "";
-    extracted.forEach((item) => appendEditableRow(item));
-
-    const missingDatesCount = extracted.filter(
-      (i) => !i.expiryDate || !/^\d{4}-\d{2}-\d{2}$/.test(i.expiryDate)
-    ).length;
-
-    if (data?.warningMessage || missingDatesCount > 0) {
-      const extra =
-        missingDatesCount > 0
-          ? ` (${missingDatesCount} ${
-              missingDatesCount === 1 ? "item has" : "items have"
-            } an unreadable date highlighted in amber — pick or tap a date chip before saving.)`
+    state.draftRows = items.map((item) => {
+      const validIso =
+        typeof item.expiryDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(item.expiryDate)
+          ? item.expiryDate
           : "";
-      showBanner(feedbackEl, "warn", `${data?.warningMessage || "Scan complete."}${extra}`);
-    } else {
-      showBanner(
-        feedbackEl,
-        "ok",
-        `Extracted ${extracted.length} ${
-          extracted.length === 1 ? "item" : "items"
-        }. Review any edits below, then click "Save to Fridge".`
-      );
-    }
-  } catch (err) {
-    showBanner(
-      feedbackEl,
-      "error",
-      `Shelf scan failed: ${
-        err?.message || String(err)
-      }. Any rows already in your table are still safe.`
-    );
-  } finally {
-    isScanning = false;
-    scanBtn.textContent = originalLabel;
-    scanBtn.disabled = !preparedScanImage;
-  }
-});
-
-// --- Manual Row Controls ---
-manualStartBtn.addEventListener("click", () => {
-  hideBanner(feedbackEl);
-  appendEditableRow({ unit: "pcs", quantity: 1, expiryDate: "" });
-});
-
-addRowBtn.addEventListener("click", () => {
-  appendEditableRow({ unit: "pcs", quantity: 1, expiryDate: "" });
-});
-
-clearRowsBtn.addEventListener("click", () => {
-  scanTbody.innerHTML = "";
-  updateDraftCount();
-  hideBanner(feedbackEl);
-});
-
-// --- Batch Save to Firestore ---
-saveFridgeBtn.addEventListener("click", async () => {
-  if (isSaving) return;
-
-  const trList = Array.from(scanTbody.querySelectorAll("tr"));
-  if (trList.length === 0) {
-    showBanner(feedbackEl, "warn", "Add at least one item before saving.");
-    return;
-  }
-
-  const rowsToSave = [];
-  let hasValidationError = false;
-
-  for (const tr of trList) {
-    const nameInput = tr.querySelector(".row-name");
-    const qtyInput = tr.querySelector(".row-qty");
-    const unitInput = tr.querySelector(".row-unit");
-    const expiryInput = tr.querySelector(".row-expiry");
-    const notesInput = tr.querySelector(".row-notes");
-
-    const name = nameInput.value.trim();
-    const quantity = Number(qtyInput.value);
-    const expiryDate = expiryInput.value.trim();
-
-    if (!name) {
-      nameInput.classList.add("invalid");
-      hasValidationError = true;
-    }
-    if (!Number.isFinite(quantity) || quantity <= 0) {
-      qtyInput.classList.add("invalid");
-      hasValidationError = true;
-    }
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(expiryDate)) {
-      expiryInput.classList.add("invalid");
-      hasValidationError = true;
-    }
-
-    rowsToSave.push({
-      name,
-      quantity,
-      unit: unitInput.value.trim() || "pcs",
-      expiryDate,
-      notes: notesInput.value.trim(),
+      return {
+        key: nextRowKey(),
+        name: item.name ?? "",
+        quantity: String(item.quantity != null && Number(item.quantity) > 0 ? item.quantity : 1),
+        unit: item.unit || "pcs",
+        expiryDate: validIso,
+        unreadable: !validIso,
+        invalid: false,
+      };
     });
-  }
 
-  if (hasValidationError) {
-    showBanner(
-      feedbackEl,
-      "warn",
-      "Please complete the highlighted fields (every item needs a name, quantity > 0, and an expiry date) before saving."
-    );
-    return;
-  }
-
-  isSaving = true;
-  saveFridgeBtn.disabled = true;
-  const originalSaveText = saveFridgeBtn.textContent;
-  saveFridgeBtn.textContent = "Saving to Firestore...";
-
-  try {
-    const { savedCount } = await saveInventoryItems(rowsToSave);
-    scanTbody.innerHTML = "";
-    updateDraftCount();
-    showBanner(
-      feedbackEl,
-      "ok",
-      `Saved ${savedCount} ${
-        savedCount === 1 ? "item" : "items"
-      } to Firestore! Switch to "2. Use First" to view sorted urgency & generate daily specials.`
-    );
+    if (data?.warningMessage) {
+      showToast(data.warningMessage);
+    }
   } catch (err) {
-    showBanner(
-      feedbackEl,
-      "error",
-      `Could not save to Firestore: ${err?.message || String(err)}.`
+    showScanError(
+      err?.message || "We couldn't reach the scanner. Check your connection and try again.",
+      true
     );
   } finally {
-    isSaving = false;
-    saveFridgeBtn.disabled = false;
-    saveFridgeBtn.textContent = originalSaveText;
+    state.isScanning = false;
+    syncViewfinderUI();
+    renderFoundRows();
   }
-});
-
-// ============================================================================
-// Phase 2 — Feature 2: Use-First Plan (Red / Amber / Green + 3 Daily Specials)
-// ============================================================================
-
-function formatDaysLeftLabel(item) {
-  if (item.daysLeft === null) return "Unknown date";
-  if (item.daysLeft < 0) {
-    const ago = Math.abs(item.daysLeft);
-    return `EXPIRED (${ago}d ago)`;
-  }
-  if (item.daysLeft === 0) return "Expires TODAY";
-  if (item.daysLeft === 1) return "1 day left";
-  return `${item.daysLeft} days left`;
 }
 
-function renderBucketList(ulEl, items, emptyMessage) {
-  ulEl.innerHTML = "";
-  if (items.length === 0) {
-    const li = document.createElement("li");
-    li.className = "empty-bucket";
-    li.textContent = emptyMessage;
-    ulEl.appendChild(li);
+btnUploadShelf.addEventListener("click", () => {
+  fileInput.click();
+});
+
+fileInput.addEventListener("change", async () => {
+  const file = fileInput.files?.[0];
+  fileInput.value = "";
+  if (!file) return;
+
+  hideScanError();
+  try {
+    state.preparedImage = await prepareImageForScan(file);
+    syncViewfinderUI();
+    await runGeminiShelfScan();
+  } catch (err) {
+    state.preparedImage = null;
+    syncViewfinderUI();
+    showScanError(err?.message || "That file doesn't look like a photo. Try another one.", false);
+  }
+});
+
+btnRetryScan.addEventListener("click", () => {
+  void runGeminiShelfScan();
+});
+
+function renderFoundRows() {
+  if (!state.draftRows) {
+    foundSection.hidden = true;
+    foundList.innerHTML = "";
     return;
   }
 
-  for (const item of items) {
-    const li = document.createElement("li");
-    li.className = "item-row";
+  foundSection.hidden = false;
+  foundList.innerHTML = "";
 
-    const mainDiv = document.createElement("div");
-    mainDiv.className = "item-main";
+  if (state.draftRows.length === 0) {
+    const emptyP = document.createElement("p");
+    emptyP.className = "found-hint";
+    emptyP.textContent = "No rows yet. Add one below.";
+    foundList.appendChild(emptyP);
+    return;
+  }
 
-    const titleSpan = document.createElement("span");
-    titleSpan.className = "item-title";
-    titleSpan.textContent = item.name;
+  state.draftRows.forEach((row) => {
+    const warn = (row.unreadable || !row.expiryDate) && !row.invalid;
+    const card = document.createElement("div");
+    card.className = `found-row-card${row.invalid ? " is-invalid" : warn ? " is-warn" : ""}`;
 
-    const qtySpan = document.createElement("span");
-    qtySpan.className = "item-qty";
-    qtySpan.textContent = `· ${item.quantity} ${item.unit} (exp ${item.expiryDate})`;
+    // Row top: Name + Trash
+    const top = document.createElement("div");
+    top.className = "found-row-top";
 
-    mainDiv.append(titleSpan, qtySpan);
-
-    if (item.notes) {
-      const noteSpan = document.createElement("span");
-      noteSpan.className = "item-note";
-      noteSpan.textContent = `— ${item.notes}`;
-      mainDiv.appendChild(noteSpan);
-    }
-
-    const rightDiv = document.createElement("div");
-    rightDiv.className = "item-right";
-
-    const badge = document.createElement("span");
-    badge.className = `expiry-badge ${item.isExpired ? "expired" : item.bucket}`;
-    badge.textContent = formatDaysLeftLabel(item);
-
-    const deleteBtn = document.createElement("button");
-    deleteBtn.type = "button";
-    deleteBtn.className = "remove-row-btn";
-    deleteBtn.title = "Mark used / remove from Firestore";
-    deleteBtn.setAttribute("aria-label", `Remove ${item.name}`);
-    deleteBtn.textContent = "✕";
-    deleteBtn.addEventListener("click", async () => {
-      deleteBtn.disabled = true;
-      try {
-        await removeInventoryItem(item.id);
-      } catch (err) {
-        deleteBtn.disabled = false;
-        showBanner(
-          specialsFeedbackEl,
-          "error",
-          `Could not remove item: ${err?.message || String(err)}`
-        );
+    const nameInput = document.createElement("input");
+    nameInput.type = "text";
+    nameInput.className = `field-input field-name${
+      row.invalid && !row.name.trim() ? " input-invalid" : ""
+    }`;
+    nameInput.placeholder = "Item name";
+    nameInput.setAttribute("aria-label", "Item name");
+    nameInput.value = row.name;
+    nameInput.addEventListener("input", (e) => {
+      row.name = e.target.value;
+      if (row.invalid && row.name.trim()) {
+        nameInput.classList.remove("input-invalid");
       }
     });
 
-    rightDiv.append(badge, deleteBtn);
-    li.append(mainDiv, rightDiv);
-    ulEl.appendChild(li);
-  }
+    const trashBtn = document.createElement("button");
+    trashBtn.type = "button";
+    trashBtn.className = "btn-trash";
+    trashBtn.setAttribute("aria-label", `Remove ${row.name || "row"}`);
+    trashBtn.innerHTML = ICONS.trash;
+    trashBtn.addEventListener("click", () => {
+      state.draftRows = state.draftRows.filter((x) => x.key !== row.key);
+      renderFoundRows();
+    });
+
+    top.append(nameInput, trashBtn);
+
+    // Row bottom grid: Qty, Unit, Date
+    const grid = document.createElement("div");
+    grid.className = "found-row-grid";
+
+    const qtyInput = document.createElement("input");
+    qtyInput.type = "text";
+    qtyInput.inputMode = "decimal";
+    qtyInput.className = `field-input${
+      row.invalid && !(Number(row.quantity) > 0) ? " input-invalid" : ""
+    }`;
+    qtyInput.setAttribute("aria-label", "Quantity");
+    qtyInput.value = row.quantity;
+    qtyInput.addEventListener("input", (e) => {
+      row.quantity = e.target.value;
+      if (Number(row.quantity) > 0) qtyInput.classList.remove("input-invalid");
+    });
+
+    const unitInput = document.createElement("input");
+    unitInput.type = "text";
+    unitInput.className = "field-input";
+    unitInput.setAttribute("aria-label", "Unit");
+    unitInput.placeholder = "pcs";
+    unitInput.value = row.unit;
+    unitInput.addEventListener("input", (e) => {
+      row.unit = e.target.value;
+    });
+
+    const dateInput = document.createElement("input");
+    dateInput.type = "date";
+    dateInput.className = `field-input${
+      row.invalid && !row.expiryDate ? " input-invalid" : ""
+    }`;
+    dateInput.setAttribute("aria-label", "Expiry date");
+    dateInput.value = row.expiryDate;
+    dateInput.addEventListener("input", (e) => {
+      row.expiryDate = e.target.value;
+      row.invalid = false;
+      renderFoundRows();
+    });
+
+    grid.append(qtyInput, unitInput, dateInput);
+    card.append(top, grid);
+
+    // Unreadable / missing date prompt + quick chips (`Today`, `+2d`, `+5d`)
+    if (!row.expiryDate) {
+      const warnBar = document.createElement("div");
+      warnBar.className = "unreadable-bar";
+
+      const label = document.createElement("span");
+      label.className = "unreadable-label";
+      label.innerHTML = `${ICONS.calendarClock} <span>Date unreadable, please check</span>`;
+      warnBar.appendChild(label);
+
+      [
+        { text: "Today", days: 0 },
+        { text: "+2d", days: 2 },
+        { text: "+5d", days: 5 },
+      ].forEach(({ text, days }) => {
+        const chip = document.createElement("button");
+        chip.type = "button";
+        chip.className = "btn-mango-chip";
+        chip.textContent = text;
+        chip.addEventListener("click", () => {
+          row.expiryDate = addDaysToTodayIso(days);
+          row.invalid = false;
+          renderFoundRows();
+        });
+        warnBar.appendChild(chip);
+      });
+
+      card.appendChild(warnBar);
+    }
+
+    foundList.appendChild(card);
+  });
 }
 
-function updateUseFirstUI(rawItems) {
-  categorizedState = categorizeInventory(rawItems);
-  const { all, red, usableRed, expired, amber, green } = categorizedState;
+btnAddRow.addEventListener("click", () => {
+  if (!state.draftRows) state.draftRows = [];
+  state.draftRows.push({
+    key: nextRowKey(),
+    name: "",
+    quantity: "1",
+    unit: "pcs",
+    expiryDate: "",
+    unreadable: false,
+    invalid: false,
+  });
+  renderFoundRows();
+});
 
-  useFirstTabBtn.textContent =
-    all.length > 0 ? `2. Use First (${all.length})` : "2. Use First";
+btnSaveFridge.addEventListener("click", async () => {
+  if (state.isSaving || !state.draftRows) return;
 
-  countRedEl.textContent = String(red.length);
-  countAmberEl.textContent = String(amber.length);
-  countGreenEl.textContent = String(green.length);
-
-  renderBucketList(listRedEl, red, "No urgent Red items (≤ 2 days).");
-  renderBucketList(listAmberEl, amber, "No Amber items (3–5 days).");
-  renderBucketList(listGreenEl, green, "No Green items (6+ days).");
-
-  const expiredNotice =
-    expired.length > 0
-      ? ` (${expired.length} already-expired ${
-          expired.length === 1 ? "item is" : "items are"
-        } flagged EXPIRED below and excluded from recipes for food safety.)`
-      : "";
-
-  if (usableRed.length > 0) {
-    specialsHintEl.textContent = `${usableRed.length} urgent Red ${
-      usableRed.length === 1 ? "ingredient" : "ingredients"
-    } ready to rescue into 3 daily specials.${expiredNotice}`;
-    generateSpecialsBtn.disabled = isGeneratingSpecials;
-  } else if (amber.length > 0) {
-    specialsHintEl.textContent = `Zero cookable Red items right now — Gemini can suggest 3 specials from your ${amber.length} Amber (3–5d) ${
-      amber.length === 1 ? "item" : "items"
-    }.${expiredNotice}`;
-    generateSpecialsBtn.disabled = isGeneratingSpecials;
-  } else {
-    specialsHintEl.textContent =
-      all.length === 0
-        ? "Your fridge inventory is empty. Scan or add items in Tab 1 first!"
-        : `No cookable Red (0–2d) or Amber (3–5d) items available right now.${expiredNotice}`;
-    generateSpecialsBtn.disabled = true;
-  }
-}
-
-function renderSpecialsCards(specials) {
-  specialsGridEl.innerHTML = "";
-  if (!Array.isArray(specials) || specials.length === 0) {
-    specialsGridEl.hidden = true;
+  if (state.draftRows.length === 0) {
+    showToast("Add at least one item first.", true);
     return;
   }
 
-  for (const sp of specials) {
-    const card = document.createElement("article");
-    card.className = "special-card";
+  let hasInvalid = false;
+  const payload = [];
 
-    const cat = document.createElement("span");
-    cat.className = "special-category";
-    cat.textContent = sp.category || "Daily Special";
+  state.draftRows.forEach((row) => {
+    const name = row.name.trim();
+    const quantity = Number(row.quantity);
+    const expiryDate = row.expiryDate.trim();
+    const ok = Boolean(name) && Number.isFinite(quantity) && quantity > 0 && /^\d{4}-\d{2}-\d{2}$/.test(expiryDate);
+    row.invalid = !ok;
+    if (!ok) {
+      hasInvalid = true;
+    } else {
+      payload.push({
+        name,
+        quantity,
+        unit: row.unit.trim() || "pcs",
+        expiryDate,
+        notes: "",
+      });
+    }
+  });
 
-    const title = document.createElement("h4");
-    title.textContent = sp.title || "Chef's Special";
-
-    const pitch = document.createElement("p");
-    pitch.className = "special-pitch";
-    pitch.textContent = `"${sp.menuPitch || ""}"`;
-
-    const rescued = document.createElement("div");
-    rescued.className = "special-tags";
-    const rescuedLabel = document.createElement("strong");
-    rescuedLabel.textContent = "Rescues: ";
-    rescued.append(
-      rescuedLabel,
-      document.createTextNode((sp.rescuedIngredients || []).join(", "))
-    );
-
-    const staples = document.createElement("div");
-    staples.className = "special-tags";
-    const staplesLabel = document.createElement("strong");
-    staplesLabel.textContent = "Pantry staples: ";
-    staples.append(
-      staplesLabel,
-      document.createTextNode((sp.pantryStaples || []).join(", ") || "Standard bar/kitchen basics")
-    );
-
-    const prep = document.createElement("p");
-    prep.className = "special-prep";
-    prep.textContent = sp.prepSummary || "";
-
-    card.append(cat, title, pitch, rescued, staples, prep);
-    specialsGridEl.appendChild(card);
+  if (hasInvalid) {
+    renderFoundRows();
+    showToast("Please fill in item name, quantity, and expiry date for every row.", true);
+    return;
   }
 
-  specialsGridEl.hidden = false;
-}
-
-generateSpecialsBtn.addEventListener("click", async () => {
-  if (isGeneratingSpecials) return;
-
-  const { usableRed, amber } = categorizedState;
-  isGeneratingSpecials = true;
-  generateSpecialsBtn.disabled = true;
-  const originalLabel = generateSpecialsBtn.textContent;
-  generateSpecialsBtn.textContent = "Crafting 3 Specials...";
-  hideBanner(specialsFeedbackEl);
+  state.isSaving = true;
+  btnSaveFridge.disabled = true;
+  btnSaveFridge.textContent = "Saving...";
+  syncViewfinderUI();
 
   try {
-    const { specials, usingFallbackAmber, modelUsed } = await generateDailySpecials(
-      usableRed,
-      amber
-    );
-    renderSpecialsCards(specials);
-
-    if (usingFallbackAmber) {
-      showBanner(
-        specialsFeedbackEl,
-        "info",
-        `Zero urgent Red items — generated 3 specials using your Amber (3–5d) items via ${modelUsed}.`
-      );
-    } else {
-      showBanner(
-        specialsFeedbackEl,
-        "ok",
-        `Generated 3 daily specials rescuing your urgent Red ingredients (${modelUsed})!`
-      );
-    }
+    const { savedCount } = await saveInventoryItems(payload);
+    showToast(`${savedCount} item${savedCount === 1 ? "" : "s"} saved to your fridge`);
+    state.draftRows = null;
+    state.preparedImage = null;
+    hideScanError();
+    syncViewfinderUI();
+    renderFoundRows();
+    switchTab("use");
   } catch (err) {
-    showBanner(
-      specialsFeedbackEl,
-      "error",
-      `Could not generate specials: ${err?.message || String(err)}`
-    );
+    showToast(err?.message || "Couldn't save. Please try again.", true);
   } finally {
-    isGeneratingSpecials = false;
-    generateSpecialsBtn.textContent = originalLabel;
-    updateUseFirstUI(categorizedState.all);
+    state.isSaving = false;
+    btnSaveFridge.disabled = false;
+    btnSaveFridge.textContent = "Save to Fridge";
+    syncViewfinderUI();
   }
 });
 
-// Start App Check banner + real-time Firestore inventory listener
-initSetupBanner();
+// ==========================================================================
+// Feature 2: Use First (Red <=2d / Amber 3–5d / Green 6+d + 3 Chalkboard Specials)
+// ==========================================================================
+
+const URGENCY_SECTIONS = [
+  {
+    key: "red",
+    title: "Use first",
+    note: "Two days or less — rescue these today",
+    dotClass: "tomato",
+    edgeClass: "edge-tomato",
+    pillClass: "pill-tomato",
+  },
+  {
+    key: "amber",
+    title: "Plan soon",
+    note: "Three to five days left",
+    dotClass: "mango",
+    edgeClass: "edge-mango",
+    pillClass: "pill-mango",
+  },
+  {
+    key: "green",
+    title: "Fresh",
+    note: "Six days or more",
+    dotClass: "matcha",
+    edgeClass: "edge-matcha",
+    pillClass: "pill-matcha",
+  },
+];
+
+function renderUseFirstView() {
+  fridgeLoadingEl.hidden = state.hasLoadedFridge;
+  if (!state.hasLoadedFridge) {
+    emptyFridgeCard.hidden = true;
+    useContent.hidden = true;
+    return;
+  }
+
+  const { all, usableRed, amber } = state.categorized;
+
+  useTabLabels.forEach((el) => {
+    el.textContent = all.length > 0 ? `Use First (${all.length})` : "Use First";
+  });
+
+  if (all.length === 0) {
+    emptyFridgeCard.hidden = false;
+    useContent.hidden = true;
+    return;
+  }
+
+  emptyFridgeCard.hidden = true;
+  useContent.hidden = false;
+  urgencySectionsRoot.innerHTML = "";
+
+  const canSuggest = usableRed.length > 0 || amber.length > 0;
+  btnSuggestSpecials.disabled = state.isLoadingSpecials || !canSuggest;
+
+  URGENCY_SECTIONS.forEach((sec) => {
+    const list = state.categorized[sec.key] || [];
+
+    const sectionEl = document.createElement("section");
+    sectionEl.className = "urgency-section";
+
+    const headingRow = document.createElement("div");
+    headingRow.className = "urgency-heading-row";
+    headingRow.innerHTML = `
+      <span class="urgency-dot ${sec.dotClass}"></span>
+      <h2 class="urgency-title">${sec.title}</h2>
+      <span class="urgency-count">${list.length}</span>
+    `;
+
+    const noteP = document.createElement("p");
+    noteP.className = "urgency-note";
+    noteP.textContent = sec.note;
+
+    sectionEl.append(headingRow, noteP);
+
+    if (list.length === 0) {
+      const emptyMsg = document.createElement("p");
+      emptyMsg.className = "bucket-empty-msg";
+      emptyMsg.textContent = "Nothing here. Nice.";
+      sectionEl.appendChild(emptyMsg);
+    } else {
+      const ul = document.createElement("ul");
+      ul.className = "fridge-grid";
+
+      list.forEach((item) => {
+        const li = document.createElement("li");
+        li.className = `fridge-item-card ${item.isExpired ? "edge-tomato" : sec.edgeClass}`;
+
+        if (item.isExpired) {
+          const ribbon = document.createElement("span");
+          ribbon.className = "expired-ribbon";
+          ribbon.textContent = "EXPIRED";
+          li.appendChild(ribbon);
+        }
+
+        const inner = document.createElement("div");
+        inner.className = "fridge-item-inner";
+
+        const info = document.createElement("div");
+        info.className = "fridge-item-info";
+
+        const nameP = document.createElement("p");
+        nameP.className = "fridge-item-name";
+        nameP.textContent = item.name;
+
+        const qtyP = document.createElement("p");
+        qtyP.className = "fridge-item-qty";
+        qtyP.textContent = `${item.quantity} ${item.unit}`;
+
+        info.append(nameP, qtyP);
+
+        if (item.isExpired) {
+          const expWarn = document.createElement("p");
+          expWarn.className = "expired-warning-text";
+          expWarn.textContent = "Past its date. Please check and discard.";
+          info.appendChild(expWarn);
+        } else {
+          const pill = document.createElement("span");
+          pill.className = `days-pill ${
+            item.daysLeft === null ? "pill-unknown" : sec.pillClass
+          }`;
+          pill.textContent = pillText(item.daysLeft);
+          info.appendChild(pill);
+        }
+
+        const usedBtn = document.createElement("button");
+        usedBtn.type = "button";
+        usedBtn.className = "btn-used";
+        usedBtn.setAttribute("aria-label", `Mark ${item.name} as used`);
+        usedBtn.innerHTML = `${ICONS.check} <span>Used</span>`;
+        usedBtn.addEventListener("click", async () => {
+          usedBtn.disabled = true;
+          try {
+            await removeInventoryItem(item.id);
+          } catch {
+            usedBtn.disabled = false;
+            showToast("Couldn't update. Please try again.", true);
+          }
+        });
+
+        inner.append(info, usedBtn);
+        li.appendChild(inner);
+        ul.appendChild(li);
+      });
+
+      sectionEl.appendChild(ul);
+    }
+
+    urgencySectionsRoot.appendChild(sectionEl);
+  });
+}
+
+function renderSpecialsBoard() {
+  specialsSkeletons.hidden = !state.isLoadingSpecials;
+  specialsBtnLabel.textContent = state.isLoadingSpecials
+    ? "Writing the specials board..."
+    : "Suggest 3 daily specials";
+
+  if (state.isLoadingSpecials || state.specials.length === 0) {
+    specialsBoard.hidden = true;
+    specialsBoard.innerHTML = "";
+    return;
+  }
+
+  specialsBoard.hidden = false;
+  specialsBoard.innerHTML = "";
+
+  state.specials.forEach((sp) => {
+    const card = document.createElement("article");
+    card.className = "chalk-texture chalk-card";
+
+    const cat = document.createElement("span");
+    cat.className = "chalk-category";
+    cat.textContent = sp.category || "Daily Special";
+
+    const title = document.createElement("h3");
+    title.className = "chalk-title";
+    title.textContent = sp.title || "Chef's Special";
+
+    card.append(cat, title);
+
+    const rescues = Array.isArray(sp.rescuedIngredients) ? sp.rescuedIngredients : [];
+    if (rescues.length > 0) {
+      const rescuesWrap = document.createElement("div");
+      rescuesWrap.className = "chalk-rescues";
+      rescues.forEach((r) => {
+        const pill = document.createElement("span");
+        pill.className = "chalk-rescue-pill";
+        pill.textContent = r;
+        rescuesWrap.appendChild(pill);
+      });
+      card.appendChild(rescuesWrap);
+    }
+
+    const steps = Array.isArray(sp.steps) ? sp.steps.slice(0, 3) : [];
+    if (steps.length > 0) {
+      const ol = document.createElement("ol");
+      ol.className = "chalk-steps";
+      steps.forEach((st) => {
+        const li = document.createElement("li");
+        li.textContent = st;
+        ol.appendChild(li);
+      });
+      card.appendChild(ol);
+    }
+
+    if (sp.menuPitch) {
+      const pitch = document.createElement("p");
+      pitch.className = "chalk-pitch";
+      pitch.textContent = `"${sp.menuPitch}"`;
+      card.appendChild(pitch);
+    }
+
+    specialsBoard.appendChild(card);
+  });
+}
+
+btnSuggestSpecials.addEventListener("click", async () => {
+  if (state.isLoadingSpecials) return;
+
+  const { usableRed, amber } = state.categorized;
+  specialsErrorBox.hidden = true;
+  state.isLoadingSpecials = true;
+  renderSpecialsBoard();
+  renderUseFirstView();
+
+  try {
+    const { specials, usingFallbackAmber } = await generateDailySpecials(usableRed, amber);
+    state.specials = specials;
+    if (usingFallbackAmber) {
+      showToast("Zero urgent Red items — crafted specials from your Plan soon items!");
+    }
+  } catch (err) {
+    specialsErrorText.textContent =
+      err?.message || "We couldn't reach the kitchen brain. Please try again.";
+    specialsErrorBox.hidden = false;
+  } finally {
+    state.isLoadingSpecials = false;
+    renderSpecialsBoard();
+    renderUseFirstView();
+  }
+});
+
+// --- Boot App ---
+syncViewfinderUI();
+renderFoundRows();
+renderUseFirstView();
+renderSpecialsBoard();
+void checkSetupQuietly();
 
 if (isConfigured) {
   subscribeToInventory(
-    (items) => updateUseFirstUI(items),
+    (items) => {
+      state.hasLoadedFridge = true;
+      state.categorized = categorizeInventory(items);
+      renderUseFirstView();
+    },
     (err) => {
       console.error("[Frix Firestore Listener Error]", err);
-      showBanner(
-        specialsFeedbackEl,
-        "error",
-        `Firestore live sync error: ${err?.message || String(err)}`
-      );
+      state.hasLoadedFridge = true;
+      renderUseFirstView();
+      showToast("We couldn't open your fridge just now.", true);
     }
   );
+} else {
+  state.hasLoadedFridge = true;
+  renderUseFirstView();
 }
