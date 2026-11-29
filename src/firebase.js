@@ -34,7 +34,25 @@ export const missingEnvKeys = Object.entries(requiredEnvMap)
   .map(([key]) => key);
 
 export const isConfigured = missingEnvKeys.length === 0;
-export const GEMINI_MODEL = "gemini-3.8-flash";
+
+/**
+ * Primary Flash model + automatic fallback chain for Firebase AI Logic (Gemini Developer API).
+ * - `gemini-3.5-flash-lite`: Official @firebase/ai v3.1.0 fast default (Spark free tier, multimodal + JSON schema)
+ * - `gemini-2.5-flash`: Active Gemini Developer API Flash model fallback
+ * - `gemini-4-hydrogen`: Active general-use Spark-eligible fallback
+ * (Note: `gemini-2.0-flash` was shut down June 1, 2026; `gemini-3.8-flash` can hit 503 timeouts under load.)
+ */
+export const GEMINI_MODEL_CANDIDATES = [
+  "gemini-3.5-flash-lite",
+  "gemini-2.5-flash",
+  "gemini-4-hydrogen",
+];
+export const GEMINI_MODEL = GEMINI_MODEL_CANDIDATES[0];
+
+const isLocalhost =
+  typeof window !== "undefined" &&
+  (window.location.hostname === "localhost" ||
+    window.location.hostname === "127.0.0.1");
 
 let app = null;
 let appCheck = null;
@@ -44,8 +62,9 @@ let ai = null;
 if (isConfigured) {
   app = initializeApp(firebaseConfig);
 
-  // Localhost VIP pass for App Check (stripped automatically in production builds)
-  if (import.meta.env.DEV) {
+  // Enable App Check Debug Provider BEFORE initializeAppCheck whenever running on localhost / dev.
+  // Reuses your saved UUID in VITE_APPCHECK_DEBUG_TOKEN if set, or `true` to auto-generate one.
+  if (import.meta.env.DEV || isLocalhost) {
     self.FIREBASE_APPCHECK_DEBUG_TOKEN =
       !rawDebugToken || rawDebugToken === "true" ? true : rawDebugToken;
   }
@@ -56,15 +75,14 @@ if (isConfigured) {
   });
 
   db = getFirestore(app);
+
+  // Official Firebase AI Logic initialization targeting the Gemini Developer API
   ai = getAI(app, { backend: new GoogleAIBackend() });
 }
 
 /**
- * Triggers an App Check token exchange on load so:
- * 1) On first run (`VITE_APPCHECK_DEBUG_TOKEN=true`), Firebase immediately prints
- *    the generated debug UUID in the browser DevTools Console.
- * 2) Once that UUID is registered in Firebase Console -> App Check -> Manage debug tokens,
- *    this resolves cleanly to confirm Test 0.1 passed!
+ * Verifies that App Check can mint/exchange a valid token right now.
+ * Separates App Check enforcement issues (401/403) from upstream Gemini model timeouts (503).
  */
 export async function verifyAppCheckHandshake() {
   if (!isConfigured || !appCheck) {
@@ -74,10 +92,15 @@ export async function verifyAppCheckHandshake() {
     const result = await getToken(appCheck, false);
     return {
       ok: Boolean(result?.token),
-      usingCustomUuid:
-        Boolean(rawDebugToken) && rawDebugToken !== "true",
+      usingCustomUuid: Boolean(rawDebugToken) && rawDebugToken !== "true",
     };
   } catch (error) {
+    console.error("[Frix App Check Error]", {
+      code: error?.code,
+      message: error?.message,
+      customData: error?.customData,
+      error,
+    });
     return {
       ok: false,
       reason: "unregistered-or-invalid-token",

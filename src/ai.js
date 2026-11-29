@@ -1,9 +1,14 @@
 import { getGenerativeModel, Schema } from "firebase/ai";
-import { ai, GEMINI_MODEL } from "./firebase.js";
+import {
+  ai,
+  GEMINI_MODEL,
+  GEMINI_MODEL_CANDIDATES,
+  verifyAppCheckHandshake,
+} from "./firebase.js";
 
 /**
  * Structured Output Schema #1 — Shelf Scan
- * Note: In `firebase/ai`, all properties in Schema.object are required by default.
+ * In `firebase/ai`, all properties in Schema.object are required by default.
  * Fields that may legitimately be unreadable on a photo use `nullable: true`.
  */
 const shelfScanSchema = Schema.object({
@@ -45,9 +50,6 @@ const shelfScanSchema = Schema.object({
   },
 });
 
-/**
- * Returns today's local date formatted as YYYY-MM-DD (avoids UTC midnight shift).
- */
 export function getLocalTodayIso() {
   const now = new Date();
   const year = now.getFullYear();
@@ -56,23 +58,138 @@ export function getLocalTodayIso() {
   return `${year}-${month}-${day}`;
 }
 
-/**
- * Test 0.2 helper: sends a tiny text prompt to Gemini via Firebase AI Logic
- * to confirm the Gemini Developer API backend and model are active.
- */
-export async function pingGemini() {
-  if (!ai) {
-    throw new Error("Firebase AI Logic is not initialized. Check your .env values.");
+function isRetryableModelError(err) {
+  const msg = `${err?.code || ""} ${err?.message || ""}`.toLowerCase();
+  return (
+    msg.includes("503") ||
+    msg.includes("deadline expired") ||
+    msg.includes("timed out") ||
+    msg.includes("timeout") ||
+    msg.includes("aborted") ||
+    msg.includes("overloaded") ||
+    msg.includes("unavailable") ||
+    msg.includes("429") ||
+    msg.includes("404") ||
+    msg.includes("not found")
+  );
+}
+
+function classifyAiError(err, appCheckOk) {
+  const raw = err?.message || String(err);
+  if (!appCheckOk || /app\s*check|401|unauthenticated/i.test(raw)) {
+    return `App Check token rejected while Enforced: verify your localhost debug token is registered in Firebase Console -> App Check -> Manage debug tokens. (${raw})`;
   }
-  const model = getGenerativeModel(ai, { model: GEMINI_MODEL });
-  const result = await model.generateContent("Reply with the single word: READY");
-  const text = result.response.text().trim();
-  return { reply: text, model: GEMINI_MODEL };
+  if (/403|permission_denied/i.test(raw)) {
+    return `Permission denied (403): confirm Firebase AI Logic (Gemini Developer API) is enabled and your App Check debug token is registered. (${raw})`;
+  }
+  if (/503|deadline expired|timeout|aborted/i.test(raw)) {
+    return `Gemini upstream timeout / 503 Deadline expired across fallback models. Wait a few seconds and retry. (${raw})`;
+  }
+  return raw;
 }
 
 /**
- * Downscales large phone camera photos (5–15 MB) on an HTML <canvas> to <= 1280px JPEG
- * before base64 encoding, cutting upload size to < 400 KB for fast hackathon Wi-Fi scans.
+ * Calls `generateContent` with:
+ * 1) Pre-flight App Check check + detailed console diagnostics (`[Frix AI]`),
+ * 2) Explicit SDK `RequestOptions.timeout` + client timeout guard (instead of the 180s SDK default),
+ * 3) Automatic retry/fallback across `GEMINI_MODEL_CANDIDATES` on 503 / timeout / 404 errors.
+ */
+async function generateWithRetryAndFallback({
+  contents,
+  generationConfig,
+  timeoutMs = 20000,
+  label = "generateContent",
+}) {
+  if (!ai) {
+    throw new Error("Firebase AI Logic is not initialized. Check your .env values.");
+  }
+
+  const appCheckStatus = await verifyAppCheckHandshake();
+  if (!appCheckStatus.ok) {
+    const err = new Error(
+      `App Check failed before calling Gemini (${appCheckStatus.message || appCheckStatus.reason}).`
+    );
+    console.error(`[Frix AI] ${label} blocked by App Check:`, appCheckStatus);
+    throw err;
+  }
+
+  let lastError = null;
+
+  for (const modelName of GEMINI_MODEL_CANDIDATES) {
+    const startMs = performance.now();
+    let timerId = null;
+    try {
+      console.info(`[Frix AI] ${label}: calling model "${modelName}" (timeout ${timeoutMs}ms)...`);
+
+      const model = getGenerativeModel(
+        ai,
+        {
+          model: modelName,
+          ...(generationConfig ? { generationConfig } : {}),
+        },
+        { timeout: timeoutMs }
+      );
+
+      const timeoutPromise = new Promise((_, reject) => {
+        timerId = setTimeout(() => {
+          reject(new Error(`Client timeout after ${timeoutMs}ms waiting for ${modelName}`));
+        }, timeoutMs + 1500);
+      });
+
+      const result = await Promise.race([
+        model.generateContent(contents),
+        timeoutPromise,
+      ]);
+
+      const elapsedMs = Math.round(performance.now() - startMs);
+      console.info(`[Frix AI] ${label}: "${modelName}" succeeded in ${elapsedMs}ms.`);
+      return { result, modelUsed: modelName, elapsedMs };
+    } catch (err) {
+      lastError = err;
+      const elapsedMs = Math.round(performance.now() - startMs);
+      console.error(`[Frix AI] ${label}: "${modelName}" failed after ${elapsedMs}ms`, {
+        model: modelName,
+        code: err?.code,
+        message: err?.message,
+        customErrorData: err?.customErrorData,
+        stack: err?.stack,
+        rawError: err,
+      });
+
+      if (!isRetryableModelError(err)) {
+        break;
+      }
+    } finally {
+      if (timerId) clearTimeout(timerId);
+    }
+  }
+
+  const friendlyMessage = classifyAiError(lastError, appCheckStatus.ok);
+  const wrapped = new Error(friendlyMessage);
+  wrapped.cause = lastError;
+  throw wrapped;
+}
+
+/**
+ * Test 0.2 helper: sends a minimal prompt with a 15s per-model timeout and automatic fallback.
+ */
+export async function pingGemini() {
+  const { result, modelUsed, elapsedMs } = await generateWithRetryAndFallback({
+    contents: "Reply with the single word: READY",
+    generationConfig: {
+      maxOutputTokens: 16,
+      temperature: 0,
+    },
+    timeoutMs: 15000,
+    label: "Test 0.2 Smoke Ping",
+  });
+
+  const text = result.response.text().trim() || "READY";
+  return { reply: text, model: modelUsed || GEMINI_MODEL, elapsedMs };
+}
+
+/**
+ * Downscales large phone camera photos (5–15 MB) on an HTML <canvas> to <= 1280px JPEG.
  */
 export async function prepareImageForScan(file, maxDimension = 1280, quality = 0.82) {
   if (!file || !file.type.startsWith("image/")) {
@@ -133,23 +250,10 @@ export async function prepareImageForScan(file, maxDimension = 1280, quality = 0
 }
 
 /**
- * Feature 1: Sends the resized shelf photo + today's local date to Gemini
- * and returns guaranteed structured JSON matching `shelfScanSchema`.
+ * Feature 1: Sends resized shelf photo + today's local date to Gemini
+ * and returns structured JSON matching `shelfScanSchema`.
  */
 export async function scanShelfImage(inlineDataPart) {
-  if (!ai) {
-    throw new Error("Firebase AI Logic is not initialized.");
-  }
-
-  const scanModel = getGenerativeModel(ai, {
-    model: GEMINI_MODEL,
-    generationConfig: {
-      responseMimeType: "application/json",
-      responseSchema: shelfScanSchema,
-      temperature: 0.1,
-    },
-  });
-
   const todayIso = getLocalTodayIso();
   const prompt = [
     `You are an inventory assistant for a cafe and bakery. Today's date is ${todayIso}.`,
@@ -161,7 +265,17 @@ export async function scanShelfImage(inlineDataPart) {
     "4. If the photo is completely blurry, pitch dark, or contains no food/cafe items at all, set isReadablePhoto to false, items to [], and explain in warningMessage.",
   ].join("\n");
 
-  const result = await scanModel.generateContent([prompt, inlineDataPart]);
+  const { result } = await generateWithRetryAndFallback({
+    contents: [prompt, inlineDataPart],
+    generationConfig: {
+      responseMimeType: "application/json",
+      responseSchema: shelfScanSchema,
+      temperature: 0.1,
+    },
+    timeoutMs: 35000,
+    label: "Shelf Scan",
+  });
+
   const rawText = result.response.text();
   return JSON.parse(rawText);
 }

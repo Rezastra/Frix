@@ -123,11 +123,12 @@ async function initSetupBanner() {
     try {
       const [fsRes, aiRes] = await Promise.all([pingFirestore(), pingGemini()]);
       statusEl.className = "status-banner ok row-between";
-      textSpan.innerHTML = `<strong>Test 0.2 Passed!</strong> Firestore <code>inventory</code> (${fsRes.count} saved) &amp; Gemini (<code>${aiRes.model}</code> → "${aiRes.reply}") are both live.`;
+      textSpan.innerHTML = `<strong>Test 0.2 Passed!</strong> Firestore <code>inventory</code> (${fsRes.count} saved) &amp; Gemini (<code>${aiRes.model}</code> → "${aiRes.reply}" in ${aiRes.elapsedMs}ms) are both live.`;
       smokeBtn.textContent = "Re-run Test 0.2";
     } catch (err) {
+      console.error("[Frix Smoke Test 0.2 Failed]", err);
       statusEl.className = "status-banner error row-between";
-      textSpan.textContent = `Test 0.2 Error: ${err?.message || String(err)} — Make sure both Firestore Database (Test mode) and Firebase AI Logic (Gemini Developer API) are enabled in Firebase Console.`;
+      textSpan.textContent = `Test 0.2 Error: ${err?.message || String(err)}`;
       smokeBtn.textContent = "Retry Test 0.2";
     } finally {
       smokeBtn.disabled = false;
