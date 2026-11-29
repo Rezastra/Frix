@@ -2,27 +2,25 @@
 
 Built for the **Road-To-DevFest Buildathon**, **Frix** helps café and bakery owners cut food waste and turn soon-to-expire ingredients into profitable daily specials in two quick steps:
 
-1. **Shelf Scan:** Snap or upload a photo of a fridge, dairy chiller, or pastry display. **Gemini (via Firebase AI Logic)** extracts item names, quantities, units, and expiry dates into an editable review table, then batch-saves them to **Cloud Firestore**.
+1. **Shelf Scan:** Snap or upload a photo of a fridge, dairy chiller, or pastry rack. **Gemini (via Firebase AI Logic)** extracts item names, quantities, units, and expiry dates into an editable review table, then batch-saves them to **Cloud Firestore**.
 2. **Use-First Plan:** Saved inventory is sorted into **Red** (≤ 2 days left), **Amber** (3–5 days left), and **Green** (6+ days left). One click asks **Gemini** for **3 daily café/bakery specials** built around urgent Red ingredients.
 
 ---
 
 ## Try It Now — Sample Shelf Photos for Judges
 
-Right-click either photo below → **"Save image as..."**, then upload it in **Tab 1: Shelf Scan** to test Gemini's multimodal extraction and editable review table:
+Right-click either photo below → **"Save image as..."**, then upload it in **Tab 1: Shelf Scan** to test Gemini's multimodal extraction, Red/Amber/Green sorting, and 3-Daily-Specials generation:
 
-| Sample 1 — Stocked Fridge (Milk, Yogurt, Cheese) | Sample 2 — Café Dairy & Yogurt Chiller |
+| Sample 1 — Café Dairy Shelf (Red Urgency) | Sample 2 — Bakery Chiller (Red + Amber + Green) |
 | :---: | :---: |
-| ![Stocked Fridge Sample](public/samples/01-stocked-fridge.jpg) | ![Dairy and Yogurt Chiller Sample](public/samples/02-dairy-yogurt-shelf.jpg) |
+| ![Cafe Dairy Shelf Sample](public/samples/01-cafe-dairy-expiry.jpg) | ![Bakery Ingredients Chiller Sample](public/samples/02-bakery-ingredients-expiry.jpg) |
 
-More test photos included in [`public/samples/`](public/samples/):
-- [`01-stocked-fridge.jpg`](public/samples/01-stocked-fridge.jpg) — Stocked fridge with milk cartons (printed top date), cheese, and Parmalat yogurt packs
-- [`02-dairy-yogurt-shelf.jpg`](public/samples/02-dairy-yogurt-shelf.jpg) — Multi-shelf dairy & beverage chiller (milk, bottled yogurt, yogurt cups, cans)
-- [`03-bakery-pastry-case.jpg`](public/samples/03-bakery-pastry-case.jpg) — Café & bakery glass pastry case (great for testing missing-date `+2d` quick chips!)
-- [`04-expiry-date-label-1.jpg`](public/samples/04-expiry-date-label-1.jpg) — Carton of 6 Free-Range Eggs with a visible `BEST BEFORE` sticker
-- [`05-rescued-produce-groceries.jpg`](public/samples/05-rescued-produce-groceries.jpg) — Pantry boxes, coffee bag, canned goods, and fresh produce
-
-*(Photos sourced from Wikimedia Commons under open Creative Commons / Public Domain licenses.)*
+All 5 test photos in [`public/samples/`](public/samples/):
+1. [`01-cafe-dairy-expiry.jpg`](public/samples/01-cafe-dairy-expiry.jpg) *(clear expiry dates)* — 3 cartons of Barista Oat Milk (`EXP: 2026-11-30`) + 2 tubs of Greek Yogurt (`USE BY: 2026-12-01`)
+2. [`02-bakery-ingredients-expiry.jpg`](public/samples/02-bakery-ingredients-expiry.jpg) *(clear expiry dates across Red, Amber & Green)* — 2 Heavy Whipping Cream (`2026-11-30`), 2 Fresh Strawberries (`2026-12-03`), and 1 Unsalted Butter (`2026-12-10`)
+3. [`03-juice-creamcheese-expiry.jpg`](public/samples/03-juice-creamcheese-expiry.jpg) *(clear expiry dates)* — 3 Cold-Pressed Orange Juice (`2026-12-01`) + 2 Plain Cream Cheese (`2026-12-04`)
+4. [`04-expiry-date-label-1.jpg`](public/samples/04-expiry-date-label-1.jpg) *(clear archival expiry sticker)* — 6 Free-Range Eggs (`BEST BEFORE 29 12 07`, also demonstrates Frix's `EXPIRED` food-safety filter!)
+5. [`05-no-expiry-croissants.jpg`](public/samples/05-no-expiry-croissants.jpg) *(no expiry date — edge-case demo)* — 6 fresh butter croissants with **no label**, demonstrating Frix's amber missing-date highlight and `Today` / `+2d` / `+5d` quick chips!
 
 ---
 
