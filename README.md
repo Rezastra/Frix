@@ -1,5 +1,7 @@
 # Frix — Café & Bakery Shelf Rescue
 
+**Live Demo:** [https://frix-b7e65.web.app](https://frix-b7e65.web.app)
+
 Built for the **Road-To-DevFest Buildathon**, **Frix** helps café and bakery owners cut food waste and turn soon-to-expire ingredients into profitable daily specials in two quick steps:
 
 1. **Shelf Scan:** Snap or upload a photo of a fridge, dairy chiller, or pastry rack. **Gemini (via Firebase AI Logic)** extracts item names, quantities, units, and expiry dates into an editable review table, then batch-saves them to **Cloud Firestore**.
