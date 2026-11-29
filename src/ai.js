@@ -50,6 +50,41 @@ const shelfScanSchema = Schema.object({
   },
 });
 
+/**
+ * Structured Output Schema #2 — Use-First 3 Daily Specials
+ */
+const specialsSchema = Schema.object({
+  properties: {
+    specials: Schema.array({
+      description: "Exactly 3 practical daily specials for a cafe or bakery.",
+      items: Schema.object({
+        properties: {
+          title: Schema.string({
+            description: "Catchy chalkboard menu name for the daily special.",
+          }),
+          category: Schema.string({
+            description: "Type such as Specialty Drink, Bakery/Pastry, or Cafe Bite.",
+          }),
+          rescuedIngredients: Schema.array({
+            items: Schema.string(),
+            description: "Exact urgent inventory items (and amounts) used in this special.",
+          }),
+          pantryStaples: Schema.array({
+            items: Schema.string(),
+            description: "Basic cafe/bakery staples assumed on hand (e.g. espresso, flour, honey, butter).",
+          }),
+          prepSummary: Schema.string({
+            description: "Concise 2-3 sentence prep guide for baristas or bakers.",
+          }),
+          menuPitch: Schema.string({
+            description: "Short appetizing 1-sentence description for customers.",
+          }),
+        },
+      }),
+    }),
+  },
+});
+
 export function getLocalTodayIso() {
   const now = new Date();
   const year = now.getFullYear();
@@ -279,3 +314,65 @@ export async function scanShelfImage(inlineDataPart) {
   const rawText = result.response.text();
   return JSON.parse(rawText);
 }
+
+/**
+ * Feature 2: Generates 3 daily cafe/bakery specials prioritizing non-expired Red items (0–2d left),
+ * optionally pairing with Amber items (3–5d left) — or using Amber items if 0 Red items exist.
+ */
+export async function generateDailySpecials(usableRedItems = [], amberItems = []) {
+  const usingFallbackAmber = usableRedItems.length === 0 && amberItems.length > 0;
+  const primaryItems = usingFallbackAmber ? amberItems : usableRedItems;
+
+  if (primaryItems.length === 0) {
+    throw new Error(
+      "No cookable Red (0–2 days) or Amber (3–5 days) ingredients available. Scan or add non-expired items first!"
+    );
+  }
+
+  const formatLine = (item) =>
+    `- ${item.name}: ${item.quantity} ${item.unit} (${
+      item.daysLeft === 0 ? "expires TODAY" : `${item.daysLeft}d left`
+    }${item.notes ? `, note: ${item.notes}` : ""})`;
+
+  const primaryBlock = primaryItems.map(formatLine).join("\n");
+  const secondaryBlock =
+    !usingFallbackAmber && amberItems.length > 0
+      ? `\nOptional Amber supporting ingredients (3–5 days left):\n${amberItems
+          .map(formatLine)
+          .join("\n")}`
+      : "";
+
+  const prompt = [
+    "You are a creative head chef and head barista for an independent cafe and bakery.",
+    usingFallbackAmber
+      ? "We have zero urgent Red items today, so suggest 3 daily specials that smartly use these Amber (3–5 days left) ingredients before they become urgent:"
+      : "Suggest 3 distinct, profitable daily specials for today's menu board that rescue as many of these urgent RED ingredients (expiring in 0–2 days) as possible:",
+    primaryBlock,
+    secondaryBlock,
+    "",
+    "Rules:",
+    "1. Return EXACTLY 3 daily specials (aim for variety across drinks, pastries/toast, or light cafe plates depending on the ingredients).",
+    "2. Every special MUST feature at least one item from the primary list above in `rescuedIngredients`.",
+    "3. You may assume standard cafe/bakery pantry staples (espresso, tea, flour, sugar, eggs, butter, salt, cocoa, cinnamon, ice) in `pantryStaples`, but do NOT invent perishable specialty ingredients we don't have.",
+    "4. Keep prep practical for a small cafe kitchen.",
+  ].join("\n");
+
+  const { result, modelUsed } = await generateWithRetryAndFallback({
+    contents: prompt,
+    generationConfig: {
+      responseMimeType: "application/json",
+      responseSchema: specialsSchema,
+      temperature: 0.6,
+    },
+    timeoutMs: 30000,
+    label: "Daily Specials",
+  });
+
+  const parsed = JSON.parse(result.response.text());
+  return {
+    specials: Array.isArray(parsed?.specials) ? parsed.specials.slice(0, 3) : [],
+    usingFallbackAmber,
+    modelUsed,
+  };
+}
+

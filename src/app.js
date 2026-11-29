@@ -1,20 +1,29 @@
-import { verifyAppCheckHandshake } from "./firebase.js";
+import { isConfigured, verifyAppCheckHandshake } from "./firebase.js";
 import {
   pingGemini,
   prepareImageForScan,
   scanShelfImage,
+  generateDailySpecials,
   getLocalTodayIso,
 } from "./ai.js";
-import { pingFirestore, saveInventoryItems } from "./db.js";
+import {
+  pingFirestore,
+  saveInventoryItems,
+  subscribeToInventory,
+  removeInventoryItem,
+  categorizeInventory,
+} from "./db.js";
 
-// --- DOM Elements ---
+// --- DOM Elements: Header & Tabs ---
 const statusEl = document.getElementById("setup-status");
 const tabButtons = document.querySelectorAll(".tab-btn");
+const useFirstTabBtn = document.getElementById("tab-use-first");
 const panels = {
   scan: document.getElementById("panel-scan"),
   "use-first": document.getElementById("panel-use-first"),
 };
 
+// --- DOM Elements: Tab 1 (Shelf Scan) ---
 const photoInput = document.getElementById("photo-input");
 const scanBtn = document.getElementById("scan-btn");
 const manualStartBtn = document.getElementById("manual-start-btn");
@@ -30,10 +39,25 @@ const addRowBtn = document.getElementById("add-row-btn");
 const clearRowsBtn = document.getElementById("clear-rows-btn");
 const saveFridgeBtn = document.getElementById("save-fridge-btn");
 
+// --- DOM Elements: Tab 2 (Use First) ---
+const specialsHintEl = document.getElementById("specials-hint");
+const generateSpecialsBtn = document.getElementById("generate-specials-btn");
+const specialsFeedbackEl = document.getElementById("specials-feedback");
+const specialsGridEl = document.getElementById("specials-grid");
+
+const countRedEl = document.getElementById("count-red");
+const countAmberEl = document.getElementById("count-amber");
+const countGreenEl = document.getElementById("count-green");
+const listRedEl = document.getElementById("list-red");
+const listAmberEl = document.getElementById("list-amber");
+const listGreenEl = document.getElementById("list-green");
+
 // --- State ---
 let preparedScanImage = null;
 let isScanning = false;
 let isSaving = false;
+let isGeneratingSpecials = false;
+let categorizedState = categorizeInventory([]);
 
 // --- Helpers ---
 function formatBytes(bytes) {
@@ -51,15 +75,15 @@ function addDaysToTodayIso(daysToAdd) {
   return `${year}-${month}-${day}`;
 }
 
-function showFeedback(kind, message) {
-  feedbackEl.hidden = false;
-  feedbackEl.className = `status-banner ${kind}`;
-  feedbackEl.textContent = message;
+function showBanner(el, kind, message) {
+  el.hidden = false;
+  el.className = `status-banner ${kind}`;
+  el.textContent = message;
 }
 
-function hideFeedback() {
-  feedbackEl.hidden = true;
-  feedbackEl.textContent = "";
+function hideBanner(el) {
+  el.hidden = true;
+  el.textContent = "";
 }
 
 function updateDraftCount() {
@@ -68,17 +92,17 @@ function updateDraftCount() {
   reviewCard.hidden = count === 0;
 }
 
-// --- Tab Switching ---
-tabButtons.forEach((btn) => {
-  btn.addEventListener("click", () => {
-    const target = btn.dataset.tab;
-    tabButtons.forEach((b) => b.classList.toggle("active", b === btn));
-    Object.entries(panels).forEach(([key, panel]) => {
-      const isActive = key === target;
-      panel.classList.toggle("active", isActive);
-      panel.hidden = !isActive;
-    });
+function switchTab(target) {
+  tabButtons.forEach((b) => b.classList.toggle("active", b.dataset.tab === target));
+  Object.entries(panels).forEach(([key, panel]) => {
+    const isActive = key === target;
+    panel.classList.toggle("active", isActive);
+    panel.hidden = !isActive;
   });
+}
+
+tabButtons.forEach((btn) => {
+  btn.addEventListener("click", () => switchTab(btn.dataset.tab));
 });
 
 // --- Phase 0: Test 0.1 + Test 0.2 Smoke Check ---
@@ -110,7 +134,7 @@ async function initSetupBanner() {
 
   const textSpan = document.createElement("span");
   textSpan.innerHTML =
-    "<strong>App Check Verified (Test 0.1)</strong> — Ready to verify Firestore &amp; Gemini.";
+    "<strong>App Check Verified (Test 0.1)</strong> — Firestore &amp; Gemini connected.";
 
   const smokeBtn = document.createElement("button");
   smokeBtn.type = "button";
@@ -138,11 +162,10 @@ async function initSetupBanner() {
   statusEl.append(textSpan, smokeBtn);
 }
 
-// --- Feature 1: Editable Table Row Builder (XSS-safe DOM creation) ---
+// --- Feature 1: Editable Table Row Builder ---
 function appendEditableRow(item = {}) {
   const tr = document.createElement("tr");
 
-  // 1. Item Name
   const tdName = document.createElement("td");
   const nameInput = document.createElement("input");
   nameInput.type = "text";
@@ -152,7 +175,6 @@ function appendEditableRow(item = {}) {
   nameInput.addEventListener("input", () => nameInput.classList.remove("invalid"));
   tdName.appendChild(nameInput);
 
-  // 2. Quantity
   const tdQty = document.createElement("td");
   const qtyInput = document.createElement("input");
   qtyInput.type = "number";
@@ -163,7 +185,6 @@ function appendEditableRow(item = {}) {
   qtyInput.addEventListener("input", () => qtyInput.classList.remove("invalid"));
   tdQty.appendChild(qtyInput);
 
-  // 3. Unit
   const tdUnit = document.createElement("td");
   const unitInput = document.createElement("input");
   unitInput.type = "text";
@@ -172,7 +193,6 @@ function appendEditableRow(item = {}) {
   unitInput.value = item.unit ?? "pcs";
   tdUnit.appendChild(unitInput);
 
-  // 4. Expiry Date + Quick Helpers for Unreadable Labels
   const tdDate = document.createElement("td");
   const dateInput = document.createElement("input");
   dateInput.type = "date";
@@ -221,7 +241,6 @@ function appendEditableRow(item = {}) {
 
   tdDate.append(dateInput, helperWrap);
 
-  // 5. Notes
   const tdNotes = document.createElement("td");
   const notesInput = document.createElement("input");
   notesInput.type = "text";
@@ -230,7 +249,6 @@ function appendEditableRow(item = {}) {
   notesInput.value = item.notes ?? "";
   tdNotes.appendChild(notesInput);
 
-  // 6. Remove Row
   const tdRemove = document.createElement("td");
   const removeBtn = document.createElement("button");
   removeBtn.type = "button";
@@ -249,9 +267,9 @@ function appendEditableRow(item = {}) {
   updateDraftCount();
 }
 
-// --- Photo Upload & Client-Side Resize (Test 1.1) ---
+// --- Photo Upload & Client-Side Resize ---
 photoInput.addEventListener("change", async () => {
-  hideFeedback();
+  hideBanner(feedbackEl);
   const file = photoInput.files?.[0];
   if (!file) {
     preparedScanImage = null;
@@ -273,11 +291,11 @@ photoInput.addEventListener("change", async () => {
   } catch (err) {
     preparedScanImage = null;
     previewWrap.hidden = true;
-    showFeedback("error", err?.message || "Could not prepare that image.");
+    showBanner(feedbackEl, "error", err?.message || "Could not prepare that image.");
   }
 });
 
-// --- Gemini Shelf Scan (Test 1.2) ---
+// --- Gemini Shelf Scan ---
 scanBtn.addEventListener("click", async () => {
   if (!preparedScanImage || isScanning) return;
 
@@ -285,7 +303,7 @@ scanBtn.addEventListener("click", async () => {
   scanBtn.disabled = true;
   const originalLabel = scanBtn.textContent;
   scanBtn.textContent = "Scanning Shelf with Gemini...";
-  hideFeedback();
+  hideBanner(feedbackEl);
 
   try {
     const data = await scanShelfImage(preparedScanImage.inlineDataPart);
@@ -295,14 +313,13 @@ scanBtn.addEventListener("click", async () => {
       const reason =
         data?.warningMessage ||
         "Couldn't clearly spot shelf items in that photo. Try a closer, well-lit shot, or add rows manually below.";
-      showFeedback("warn", reason);
+      showBanner(feedbackEl, "warn", reason);
       if (scanTbody.querySelectorAll("tr").length === 0) {
         appendEditableRow({ expiryDate: getLocalTodayIso() });
       }
       return;
     }
 
-    // Populate extracted rows into editable table
     scanTbody.innerHTML = "";
     extracted.forEach((item) => appendEditableRow(item));
 
@@ -317,9 +334,10 @@ scanBtn.addEventListener("click", async () => {
               missingDatesCount === 1 ? "item has" : "items have"
             } an unreadable date highlighted in amber — pick or tap a date chip before saving.)`
           : "";
-      showFeedback("warn", `${data?.warningMessage || "Scan complete."}${extra}`);
+      showBanner(feedbackEl, "warn", `${data?.warningMessage || "Scan complete."}${extra}`);
     } else {
-      showFeedback(
+      showBanner(
+        feedbackEl,
         "ok",
         `Extracted ${extracted.length} ${
           extracted.length === 1 ? "item" : "items"
@@ -327,7 +345,8 @@ scanBtn.addEventListener("click", async () => {
       );
     }
   } catch (err) {
-    showFeedback(
+    showBanner(
+      feedbackEl,
       "error",
       `Shelf scan failed: ${
         err?.message || String(err)
@@ -342,7 +361,7 @@ scanBtn.addEventListener("click", async () => {
 
 // --- Manual Row Controls ---
 manualStartBtn.addEventListener("click", () => {
-  hideFeedback();
+  hideBanner(feedbackEl);
   appendEditableRow({ unit: "pcs", quantity: 1, expiryDate: "" });
 });
 
@@ -353,16 +372,16 @@ addRowBtn.addEventListener("click", () => {
 clearRowsBtn.addEventListener("click", () => {
   scanTbody.innerHTML = "";
   updateDraftCount();
-  hideFeedback();
+  hideBanner(feedbackEl);
 });
 
-// --- Batch Save to Firestore (Test 1.3) ---
+// --- Batch Save to Firestore ---
 saveFridgeBtn.addEventListener("click", async () => {
   if (isSaving) return;
 
   const trList = Array.from(scanTbody.querySelectorAll("tr"));
   if (trList.length === 0) {
-    showFeedback("warn", "Add at least one item before saving.");
+    showBanner(feedbackEl, "warn", "Add at least one item before saving.");
     return;
   }
 
@@ -403,7 +422,8 @@ saveFridgeBtn.addEventListener("click", async () => {
   }
 
   if (hasValidationError) {
-    showFeedback(
+    showBanner(
+      feedbackEl,
       "warn",
       "Please complete the highlighted fields (every item needs a name, quantity > 0, and an expiry date) before saving."
     );
@@ -419,18 +439,18 @@ saveFridgeBtn.addEventListener("click", async () => {
     const { savedCount } = await saveInventoryItems(rowsToSave);
     scanTbody.innerHTML = "";
     updateDraftCount();
-    showFeedback(
+    showBanner(
+      feedbackEl,
       "ok",
       `Saved ${savedCount} ${
         savedCount === 1 ? "item" : "items"
-      } to your Firestore "inventory" collection!`
+      } to Firestore! Switch to "2. Use First" to view sorted urgency & generate daily specials.`
     );
   } catch (err) {
-    showFeedback(
+    showBanner(
+      feedbackEl,
       "error",
-      `Could not save to Firestore: ${
-        err?.message || String(err)
-      }. Check that Firestore Database is created in Test Mode.`
+      `Could not save to Firestore: ${err?.message || String(err)}.`
     );
   } finally {
     isSaving = false;
@@ -439,4 +459,236 @@ saveFridgeBtn.addEventListener("click", async () => {
   }
 });
 
+// ============================================================================
+// Phase 2 — Feature 2: Use-First Plan (Red / Amber / Green + 3 Daily Specials)
+// ============================================================================
+
+function formatDaysLeftLabel(item) {
+  if (item.daysLeft === null) return "Unknown date";
+  if (item.daysLeft < 0) {
+    const ago = Math.abs(item.daysLeft);
+    return `EXPIRED (${ago}d ago)`;
+  }
+  if (item.daysLeft === 0) return "Expires TODAY";
+  if (item.daysLeft === 1) return "1 day left";
+  return `${item.daysLeft} days left`;
+}
+
+function renderBucketList(ulEl, items, emptyMessage) {
+  ulEl.innerHTML = "";
+  if (items.length === 0) {
+    const li = document.createElement("li");
+    li.className = "empty-bucket";
+    li.textContent = emptyMessage;
+    ulEl.appendChild(li);
+    return;
+  }
+
+  for (const item of items) {
+    const li = document.createElement("li");
+    li.className = "item-row";
+
+    const mainDiv = document.createElement("div");
+    mainDiv.className = "item-main";
+
+    const titleSpan = document.createElement("span");
+    titleSpan.className = "item-title";
+    titleSpan.textContent = item.name;
+
+    const qtySpan = document.createElement("span");
+    qtySpan.className = "item-qty";
+    qtySpan.textContent = `· ${item.quantity} ${item.unit} (exp ${item.expiryDate})`;
+
+    mainDiv.append(titleSpan, qtySpan);
+
+    if (item.notes) {
+      const noteSpan = document.createElement("span");
+      noteSpan.className = "item-note";
+      noteSpan.textContent = `— ${item.notes}`;
+      mainDiv.appendChild(noteSpan);
+    }
+
+    const rightDiv = document.createElement("div");
+    rightDiv.className = "item-right";
+
+    const badge = document.createElement("span");
+    badge.className = `expiry-badge ${item.isExpired ? "expired" : item.bucket}`;
+    badge.textContent = formatDaysLeftLabel(item);
+
+    const deleteBtn = document.createElement("button");
+    deleteBtn.type = "button";
+    deleteBtn.className = "remove-row-btn";
+    deleteBtn.title = "Mark used / remove from Firestore";
+    deleteBtn.setAttribute("aria-label", `Remove ${item.name}`);
+    deleteBtn.textContent = "✕";
+    deleteBtn.addEventListener("click", async () => {
+      deleteBtn.disabled = true;
+      try {
+        await removeInventoryItem(item.id);
+      } catch (err) {
+        deleteBtn.disabled = false;
+        showBanner(
+          specialsFeedbackEl,
+          "error",
+          `Could not remove item: ${err?.message || String(err)}`
+        );
+      }
+    });
+
+    rightDiv.append(badge, deleteBtn);
+    li.append(mainDiv, rightDiv);
+    ulEl.appendChild(li);
+  }
+}
+
+function updateUseFirstUI(rawItems) {
+  categorizedState = categorizeInventory(rawItems);
+  const { all, red, usableRed, expired, amber, green } = categorizedState;
+
+  useFirstTabBtn.textContent =
+    all.length > 0 ? `2. Use First (${all.length})` : "2. Use First";
+
+  countRedEl.textContent = String(red.length);
+  countAmberEl.textContent = String(amber.length);
+  countGreenEl.textContent = String(green.length);
+
+  renderBucketList(listRedEl, red, "No urgent Red items (≤ 2 days).");
+  renderBucketList(listAmberEl, amber, "No Amber items (3–5 days).");
+  renderBucketList(listGreenEl, green, "No Green items (6+ days).");
+
+  const expiredNotice =
+    expired.length > 0
+      ? ` (${expired.length} already-expired ${
+          expired.length === 1 ? "item is" : "items are"
+        } flagged EXPIRED below and excluded from recipes for food safety.)`
+      : "";
+
+  if (usableRed.length > 0) {
+    specialsHintEl.textContent = `${usableRed.length} urgent Red ${
+      usableRed.length === 1 ? "ingredient" : "ingredients"
+    } ready to rescue into 3 daily specials.${expiredNotice}`;
+    generateSpecialsBtn.disabled = isGeneratingSpecials;
+  } else if (amber.length > 0) {
+    specialsHintEl.textContent = `Zero cookable Red items right now — Gemini can suggest 3 specials from your ${amber.length} Amber (3–5d) ${
+      amber.length === 1 ? "item" : "items"
+    }.${expiredNotice}`;
+    generateSpecialsBtn.disabled = isGeneratingSpecials;
+  } else {
+    specialsHintEl.textContent =
+      all.length === 0
+        ? "Your fridge inventory is empty. Scan or add items in Tab 1 first!"
+        : `No cookable Red (0–2d) or Amber (3–5d) items available right now.${expiredNotice}`;
+    generateSpecialsBtn.disabled = true;
+  }
+}
+
+function renderSpecialsCards(specials) {
+  specialsGridEl.innerHTML = "";
+  if (!Array.isArray(specials) || specials.length === 0) {
+    specialsGridEl.hidden = true;
+    return;
+  }
+
+  for (const sp of specials) {
+    const card = document.createElement("article");
+    card.className = "special-card";
+
+    const cat = document.createElement("span");
+    cat.className = "special-category";
+    cat.textContent = sp.category || "Daily Special";
+
+    const title = document.createElement("h4");
+    title.textContent = sp.title || "Chef's Special";
+
+    const pitch = document.createElement("p");
+    pitch.className = "special-pitch";
+    pitch.textContent = `"${sp.menuPitch || ""}"`;
+
+    const rescued = document.createElement("div");
+    rescued.className = "special-tags";
+    const rescuedLabel = document.createElement("strong");
+    rescuedLabel.textContent = "Rescues: ";
+    rescued.append(
+      rescuedLabel,
+      document.createTextNode((sp.rescuedIngredients || []).join(", "))
+    );
+
+    const staples = document.createElement("div");
+    staples.className = "special-tags";
+    const staplesLabel = document.createElement("strong");
+    staplesLabel.textContent = "Pantry staples: ";
+    staples.append(
+      staplesLabel,
+      document.createTextNode((sp.pantryStaples || []).join(", ") || "Standard bar/kitchen basics")
+    );
+
+    const prep = document.createElement("p");
+    prep.className = "special-prep";
+    prep.textContent = sp.prepSummary || "";
+
+    card.append(cat, title, pitch, rescued, staples, prep);
+    specialsGridEl.appendChild(card);
+  }
+
+  specialsGridEl.hidden = false;
+}
+
+generateSpecialsBtn.addEventListener("click", async () => {
+  if (isGeneratingSpecials) return;
+
+  const { usableRed, amber } = categorizedState;
+  isGeneratingSpecials = true;
+  generateSpecialsBtn.disabled = true;
+  const originalLabel = generateSpecialsBtn.textContent;
+  generateSpecialsBtn.textContent = "Crafting 3 Specials...";
+  hideBanner(specialsFeedbackEl);
+
+  try {
+    const { specials, usingFallbackAmber, modelUsed } = await generateDailySpecials(
+      usableRed,
+      amber
+    );
+    renderSpecialsCards(specials);
+
+    if (usingFallbackAmber) {
+      showBanner(
+        specialsFeedbackEl,
+        "info",
+        `Zero urgent Red items — generated 3 specials using your Amber (3–5d) items via ${modelUsed}.`
+      );
+    } else {
+      showBanner(
+        specialsFeedbackEl,
+        "ok",
+        `Generated 3 daily specials rescuing your urgent Red ingredients (${modelUsed})!`
+      );
+    }
+  } catch (err) {
+    showBanner(
+      specialsFeedbackEl,
+      "error",
+      `Could not generate specials: ${err?.message || String(err)}`
+    );
+  } finally {
+    isGeneratingSpecials = false;
+    generateSpecialsBtn.textContent = originalLabel;
+    updateUseFirstUI(categorizedState.all);
+  }
+});
+
+// Start App Check banner + real-time Firestore inventory listener
 initSetupBanner();
+
+if (isConfigured) {
+  subscribeToInventory(
+    (items) => updateUseFirstUI(items),
+    (err) => {
+      console.error("[Frix Firestore Listener Error]", err);
+      showBanner(
+        specialsFeedbackEl,
+        "error",
+        `Firestore live sync error: ${err?.message || String(err)}`
+      );
+    }
+  );
+}

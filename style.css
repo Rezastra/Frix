@@ -395,3 +395,177 @@ body {
   display: flex;
   gap: 0.5rem;
 }
+
+/* --- Phase 2: Use-First Buckets & Daily Specials --- */
+.buckets-stack {
+  display: grid;
+  gap: 1rem;
+}
+
+.bucket-card.red {
+  border-left: 5px solid var(--red-border);
+}
+
+.bucket-card.amber {
+  border-left: 5px solid var(--amber-border);
+}
+
+.bucket-card.green {
+  border-left: 5px solid var(--green-border);
+}
+
+.bucket-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 0.65rem;
+}
+
+.bucket-header h3 {
+  margin: 0;
+  font-size: 1.04rem;
+}
+
+.bucket-count {
+  font-size: 0.8rem;
+  font-weight: 700;
+  padding: 0.15rem 0.6rem;
+  border-radius: 999px;
+}
+
+.bucket-count.red,
+.expiry-badge.red {
+  background: var(--red-bg);
+  color: var(--red-text);
+  border: 1px solid var(--red-border);
+}
+
+.expiry-badge.expired {
+  background: #7f1d1d;
+  color: #ffffff;
+  border: 1px solid #7f1d1d;
+}
+
+.bucket-count.amber,
+.expiry-badge.amber {
+  background: var(--amber-bg);
+  color: var(--amber-text);
+  border: 1px solid var(--amber-border);
+}
+
+.bucket-count.green,
+.expiry-badge.green {
+  background: var(--green-bg);
+  color: var(--green-text);
+  border: 1px solid var(--green-border);
+}
+
+.item-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.item-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.55rem 0;
+  border-top: 1px solid #f0ece4;
+}
+
+.item-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.item-title {
+  font-weight: 600;
+}
+
+.item-qty {
+  font-size: 0.88rem;
+  color: var(--muted);
+}
+
+.item-note {
+  font-size: 0.82rem;
+  color: var(--muted);
+  font-style: italic;
+}
+
+.item-right {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-shrink: 0;
+}
+
+.expiry-badge {
+  font-size: 0.76rem;
+  font-weight: 700;
+  padding: 0.18rem 0.55rem;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.empty-bucket {
+  color: var(--muted);
+  font-size: 0.88rem;
+  padding: 0.35rem 0;
+}
+
+.specials-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 0.9rem;
+  margin-top: 1rem;
+}
+
+.special-card {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 1rem;
+  background: var(--bg);
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+
+.special-category {
+  align-self: flex-start;
+  font-size: 0.74rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  background: var(--accent-soft);
+  color: var(--accent);
+  padding: 0.15rem 0.55rem;
+  border-radius: 999px;
+}
+
+.special-card h4 {
+  margin: 0;
+  font-size: 1.05rem;
+}
+
+.special-pitch {
+  margin: 0;
+  font-size: 0.9rem;
+  font-style: italic;
+  color: var(--text);
+}
+
+.special-prep {
+  margin: 0;
+  font-size: 0.86rem;
+  color: var(--muted);
+}
+
+.special-tags {
+  font-size: 0.8rem;
+  color: var(--text);
+}

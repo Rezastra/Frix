@@ -109,15 +109,51 @@
         </div>
       </section>
 
-      <!-- Tab 2: Use First (Feature 2 arrives in Phase 2) -->
+      <!-- Tab 2: Use First (Feature 2) -->
       <section id="panel-use-first" class="tab-panel" hidden>
+        <!-- Daily Specials Generator Header Card -->
         <div class="card">
-          <h2>Use-First Plan</h2>
-          <p class="muted">
-            Phase 2 is next: once we confirm Feature 1 saves your scanned items into Firestore, we will
-            sort them into Red (≤ 2 days), Amber (3–5 days), and Green (6+ days) and generate 3 Gemini
-            daily specials here!
-          </p>
+          <div class="card-header split">
+            <div>
+              <h2>Chef's Daily Specials Generator</h2>
+              <p id="specials-hint" class="muted">
+                Loading saved fridge inventory...
+              </p>
+            </div>
+            <button id="generate-specials-btn" class="btn primary" type="button" disabled>
+              Suggest 3 Daily Specials
+            </button>
+          </div>
+
+          <div id="specials-feedback" class="status-banner" hidden aria-live="polite"></div>
+          <div id="specials-grid" class="specials-grid" hidden></div>
+        </div>
+
+        <!-- Sorted Inventory Buckets: Red / Amber / Green -->
+        <div class="buckets-stack">
+          <div class="card bucket-card red">
+            <div class="bucket-header">
+              <h3>Red — Use First (≤ 2 days)</h3>
+              <span id="count-red" class="bucket-count red">0</span>
+            </div>
+            <ul id="list-red" class="item-list"></ul>
+          </div>
+
+          <div class="card bucket-card amber">
+            <div class="bucket-header">
+              <h3>Amber — Plan Soon (3–5 days)</h3>
+              <span id="count-amber" class="bucket-count amber">0</span>
+            </div>
+            <ul id="list-amber" class="item-list"></ul>
+          </div>
+
+          <div class="card bucket-card green">
+            <div class="bucket-header">
+              <h3>Green — Fresh (6+ days)</h3>
+              <span id="count-green" class="bucket-count green">0</span>
+            </div>
+            <ul id="list-green" class="item-list"></ul>
+          </div>
         </div>
       </section>
     </main>
