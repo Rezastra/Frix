@@ -1,0 +1,108 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model
+// ===============================================================
+//
+// This security rules file assumes the following data structures and
+// architectural constraints for the "Frix" hackathon web application:
+//
+// Authentication & Project-Level Protection:
+//   - By explicit hackathon requirement, there is NO user login / Firebase Auth
+//     (`request.auth` is always `null`).
+//   - Abuse protection is enforced at the Firebase project layer via Firebase
+//     App Check (reCAPTCHA Enterprise, Enforced) combined with strict schema,
+//     type, range, and size validation below, plus an automatic hackathon
+//     safety cutoff window (`request.time < timestamp.date(2026, 12, 31)`).
+//   - Zero PII is stored in Firestore.
+//
+// Collection: inventory
+// Path: /inventory/{itemId}
+// Document ID: Auto-generated Firestore ID
+// Lifecycle: Create-and-Delete only (in-place updates are explicitly denied)
+// Fields:
+//   - name: string (required, 1..120 chars, immutable) - Cafe/bakery ingredient name
+//   - quantity: int | float (required, > 0 and <= 10000, immutable) - Numeric stock amount
+//   - unit: string (required, 1..40 chars, immutable) - Unit label (e.g., "pcs", "cartons", "L")
+//   - expiryDate: string (required, exact 10 chars matching YYYY-MM-DD format, immutable) - Expiry date
+//     (Note: Regex validates YYYY-MM-DD format only, not calendar logic.)
+//   - notes: string (required, 0..300 chars, immutable) - Optional scan note ("" when empty)
+//   - createdAt: timestamp (required, must equal `request.time` via serverTimestamp(), immutable)
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    // Enforces the hackathon demo window; all public reads/writes expire
+    // automatically at 2026-12-31T00:00:00Z.
+    function isWithinHackathonWindow() {
+      return request.time < timestamp.date(2026, 12, 31);
+    }
+
+    // Validates that all required fields exist on the incoming document.
+    function hasRequiredFields(data, fields) {
+      return data.keys().hasAll(fields);
+    }
+
+    // Validates that the incoming document contains no extraneous fields.
+    function hasOnlyAllowedFields(data, fields) {
+      return data.keys().hasOnly(fields);
+    }
+
+    // Validates a string field's type and character length bounds.
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    // Validates numeric quantity (int or float, strictly > 0 and <= 10000).
+    function isValidQuantity(val) {
+      return (val is int || val is float) && val > 0 && val <= 10000;
+    }
+
+    // Validates YYYY-MM-DD date string format (format check only).
+    function isValidIsoDateString(val) {
+      return val is string &&
+             val.size() == 10 &&
+             val.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+    }
+
+    // ===============================================================
+    // Domain Validators
+    // ===============================================================
+
+    function isValidInventoryItem(data) {
+      let allowedFields = ['name', 'quantity', 'unit', 'expiryDate', 'notes', 'createdAt'];
+      return hasRequiredFields(data, allowedFields) &&
+             hasOnlyAllowedFields(data, allowedFields) &&
+             isValidString(data.name, 1, 120) &&
+             isValidQuantity(data.quantity) &&
+             isValidString(data.unit, 1, 40) &&
+             isValidIsoDateString(data.expiryDate) &&
+             isValidString(data.notes, 0, 300) &&
+             data.createdAt is timestamp &&
+             data.createdAt == request.time;
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    match /inventory/{itemId} {
+      // Covers both `get` and `list` (`getDocs` and `onSnapshot`) before cutoff
+      allow read: if isWithinHackathonWindow();
+      allow create: if isWithinHackathonWindow() && isValidInventoryItem(request.resource.data);
+      allow update: if false;
+      allow delete: if isWithinHackathonWindow();
+    }
+
+    // Default deny all other collections and subcollections
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

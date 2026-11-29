@@ -17,7 +17,6 @@ const firebaseConfig = {
 };
 
 const recaptchaSiteKey = import.meta.env.VITE_RECAPTCHA_SITE_KEY?.trim();
-const rawDebugToken = import.meta.env.VITE_APPCHECK_DEBUG_TOKEN?.trim();
 
 const requiredEnvMap = {
   VITE_FIREBASE_API_KEY: firebaseConfig.apiKey,
@@ -49,11 +48,6 @@ export const GEMINI_MODEL_CANDIDATES = [
 ];
 export const GEMINI_MODEL = GEMINI_MODEL_CANDIDATES[0];
 
-const isLocalhost =
-  typeof window !== "undefined" &&
-  (window.location.hostname === "localhost" ||
-    window.location.hostname === "127.0.0.1");
-
 let app = null;
 let appCheck = null;
 let db = null;
@@ -62,11 +56,12 @@ let ai = null;
 if (isConfigured) {
   app = initializeApp(firebaseConfig);
 
-  // Enable App Check Debug Provider BEFORE initializeAppCheck whenever running on localhost / dev.
-  // Reuses your saved UUID in VITE_APPCHECK_DEBUG_TOKEN if set, or `true` to auto-generate one.
-  if (import.meta.env.DEV || isLocalhost) {
+  // Strict DEV-only block: Vite dead-code-eliminates this entire block in `npm run build`
+  // so your local App Check debug UUID never enters the production `dist/` bundle!
+  if (import.meta.env.DEV) {
+    const devToken = import.meta.env.VITE_APPCHECK_DEBUG_TOKEN?.trim();
     self.FIREBASE_APPCHECK_DEBUG_TOKEN =
-      !rawDebugToken || rawDebugToken === "true" ? true : rawDebugToken;
+      !devToken || devToken === "true" ? true : devToken;
   }
 
   appCheck = initializeAppCheck(app, {
@@ -92,7 +87,6 @@ export async function verifyAppCheckHandshake() {
     const result = await getToken(appCheck, false);
     return {
       ok: Boolean(result?.token),
-      usingCustomUuid: Boolean(rawDebugToken) && rawDebugToken !== "true",
     };
   } catch (error) {
     console.error("[Frix App Check Error]", {
